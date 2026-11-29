@@ -6,6 +6,8 @@ Each entry names any shared convention it changes.
 
 ## 0.2.1 (2026-11-29)
 
+- Include retained regression test data in the crate archive, so extracted archive tests run independently of the source checkout.
+
 - Add independent planar Maxwell/Fresnel conformance references, including rotated electric and magnetic tensors, reciprocity port phases, flux/absorption balance, physical derivatives and thick scattering limits. Reconcile backend and example documentation with implemented APIs.
 
 - Add an opt-in coupled unit tangential-jump Green-residue operation on retained spectral states, with explicit count, nullity and transversality evidence. Validate physical field and residue rates against independently re-solved Maxwell references.
