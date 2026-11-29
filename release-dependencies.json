@@ -3,7 +3,7 @@
   "package": "lamina-core",
   "siblings": {
     "lamina-units": {
-      "ref": "75d76a2d2f84ba99c9f0843d63e1cb00cd5fc9ff",
+      "ref": "8caef3a00d36866cfb05d9aad452f5f7bd4fb91d",
       "version": "0.1.1"
     }
   },
