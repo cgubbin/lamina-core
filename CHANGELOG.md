@@ -4,7 +4,7 @@ The Lamina crates use independent package versions. Compatibility is validated
 for an explicit source/artifact tuple; it does not require equal version numbers.
 Each entry names any shared convention it changes.
 
-## Unreleased
+## 0.2.1 (2026-11-29)
 
 - Add independent planar Maxwell/Fresnel conformance references, including rotated electric and magnetic tensors, reciprocity port phases, flux/absorption balance, physical derivatives and thick scattering limits. Reconcile backend and example documentation with implemented APIs.
 
