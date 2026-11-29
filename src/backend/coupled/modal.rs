@@ -94,7 +94,9 @@ where
 }
 
 /// The null vector of a square system and `σ_min / σ_max`.
-fn null_vector<A>(system: &Matrix<A>) -> Result<(Matrix<A>, f64), ModeReconstructionError>
+pub(super) fn null_vector<A>(
+    system: &Matrix<A>,
+) -> Result<(Matrix<A>, f64), ModeReconstructionError>
 where
     A: ScalarAlgebra,
     A::Scalar: ComplexScalar,

@@ -17,7 +17,8 @@
 //! reconstruction, and continuation calculations.
 //!
 //! [`ComplexPlaneEvaluator::checked_determinant`] checks all input and output
-//! jet components for finiteness. It does not certify a search region or accept
+//! jet components for finiteness and allows backend-specific numerical
+//! checks. It does not certify a search region or accept
 //! a candidate as a mode. A pole-free zero search needs a holomorphic
 //! characteristic on a neighborhood of its closed domain, with no zeros on
 //! integration contours. Chart validity and finite samples alone cannot
@@ -25,10 +26,11 @@
 //! numerical representation failures must be considered separately.
 //!
 //! The transfer characteristic continues analytically through regular interior
-//! cutoffs. Scattering composition continues removable opposite-admittance
-//! interfaces and intermediate projective poles; it can still fail at degenerate
-//! directional bases or zero transmission numerators.
-//! Such failures do not by themselves identify physical determinant poles.
+//! cutoffs. Scatter2's projective composition continues removable
+//! opposite-admittance interfaces. Scatter4 checks intermediate elimination
+//! pivots and can refuse a characteristic at an otherwise regular physical
+//! point. Degenerate directional bases and zero transmission numerators also
+//! limit scattering evaluation.
 //! Neither backend guarantees finite precision or representability for every
 //! optically thick stack. Checked evaluation reports non-finite results without
 //! changing the requested point, backend, or determinant gauge.
@@ -184,9 +186,11 @@ impl<J, M, B> ComplexPlaneEvaluator<J, M, B> {
     }
 
     /// Evaluate the outgoing characteristic, checking every input and output
-    /// jet component for finiteness. A finite zero is a successful result.
-    /// Backend errors retain their source; the raw [`Self::determinant`] API
-    /// remains available without these additional checks.
+    /// jet component for finiteness. A finite zero is a successful result when
+    /// the backend can evaluate the characteristic. Scatter4 also checks
+    /// intermediate elimination pivots. Backend errors retain their source.
+    /// The raw [`Self::determinant`] API is available without these additional
+    /// checks.
     ///
     /// The caller must supply branch-consistent exterior wavevectors, including
     /// their derivatives: for TE or TM the root of the channel's `κ²`, for the
@@ -201,13 +205,14 @@ impl<J, M, B> ComplexPlaneEvaluator<J, M, B> {
     /// or throughout the mapped domain when the spectral coordinate varies.
     /// Material poles and unhandled constitutive-factor zeros must be excluded.
     ///
-    /// With `xi = -i * admittance` and right-to-left transfer matrix `M`, the
-    /// gauge is `D = [xi_left, -1] M [1, -xi_right]^T`. Where transmission
-    /// projection is regular this equals `2 * xi_left / t_left`. Scattering
+    /// For the 2×2 backends, with `xi = -i * admittance` and right-to-left
+    /// transfer matrix `M`, the gauge is `D = [xi_left, -1] M [1, -xi_right]^T`.
+    /// Where transmission projection is regular this equals
+    /// `2 * xi_left / t_left`. Scattering
     /// transmission-chart failures and transfer overflow can be numerical
     /// failures at otherwise regular physical points. No backend substitution,
     /// coordinate perturbation, or denominator replacement is performed.
-    /// Underflow and finite loss of precision are not detected.
+    /// These checks give no general bound for underflow or loss of precision.
     #[allow(clippy::type_complexity)]
     pub fn checked_determinant(
         &self,
@@ -229,7 +234,8 @@ impl<J, M, B> ComplexPlaneEvaluator<J, M, B> {
             return Err(DeterminantEvaluationError::NonFiniteInput);
         }
         let determinant = self
-            .determinant(coordinates, exterior, channel)
+            .backend
+            .solve_for_checked_determinant(coordinates, &self.stack, exterior, channel.into())
             .map_err(|source| DeterminantEvaluationError::Backend { source })?;
         if !determinant.value().all_finite() {
             return Err(DeterminantEvaluationError::NonFiniteOutput);

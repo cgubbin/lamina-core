@@ -1,7 +1,5 @@
 # lamina-core
 
-## lamina-core
-
 `lamina-core` is a transfer- and scattering-matrix library for planar
 electromagnetic systems.
 
@@ -20,13 +18,19 @@ The crate provides two complementary evaluation paths:
   in canonical complex coordinates, with caller-controlled holomorphic
   derivative algebra and explicit exterior-wavevector branches.
 
-Two isotropic 2×2 numerical backends are provided:
+Four numerical backends are provided. Transfer2 and Scatter2 evaluate scalar TE/TM channels on isotropic or supported separable tensors. Transfer4 and Scatter4 additionally evaluate coupled full-tensor layers:
 
 - [`Scatter2`] uses scattering-matrix composition and is the recommended
   default;
 - [`Transfer2`] uses transfer matrices and is useful for comparison,
   diagnostics, and problems where the transfer formulation is well
-  conditioned.
+  conditioned;
+- [`Scatter4`] composes coupled tangential states through scattering elimination;
+- [`Transfer4`] provides the corresponding transfer formulation for well-conditioned structures.
+
+See the [conformance ledger](docs/conformance.md) for independent references,
+backend eligibility, conventions and fixture error budgets. Full tensors do not
+imply that every exterior chart, spectral point or numerical regime is supported.
 
 ### Plane-wave response
 
@@ -48,7 +52,7 @@ angular scans, parameter sweeps, sensitivity calculations, and field
 reconstruction.
 
 ```rust
-use lamina_core::{Polarisation, RealAxisEvaluator, Scatter2};
+use lamina_core::{IncidentSide, Polarisation, RealAxisEvaluator, Scatter2};
 
 let evaluator = RealAxisEvaluator::new(Scatter2::new());
 
@@ -58,8 +62,8 @@ let response = evaluator.evaluate(
     Polarisation::TransverseElectric,
 )?;
 
-let amplitudes = response.amplitudes();
-let power = response.power();
+let amplitudes = response.amplitudes(IncidentSide::Left)?;
+let power = response.power(IncidentSide::Left)?;
 
 println!("r = {:?}", amplitudes.reflection());
 println!("t = {:?}", amplitudes.transmission());
@@ -174,8 +178,8 @@ let evaluator =
     ComplexPlaneEvaluator::compile(&stack, Scatter2::new())?;
 
 let determinant = evaluator.determinant(
-    coordinates,
-    exterior_wavevectors,
+    &coordinates,
+    &exterior_wavevectors,
     Polarisation::TransverseElectric,
 )?;
 
@@ -311,7 +315,7 @@ electromagnetic problem rather than a separate post-processing correction.
 
 ### Scattering and transfer backends
 
-[`Scatter2`] and [`Transfer2`] solve the same isotropic scalar-channel
+[`Scatter2`] and [`Transfer2`] solve the same eligible scalar-channel
 problem and expose the same backend-independent response and reconstruction
 interfaces.
 
@@ -382,7 +386,7 @@ plane-wave responses, fields, characteristic determinants and outgoing-mode
 reconstruction, the constitutive traits that material models implement, and
 canonical coordinates, with derivatives of each with respect to spectral,
 in-plane, thickness and material parameters. The numerical backends
-implement isotropic 2×2 transfer and scattering formulations.
+include specialised 2×2 scalar and 4×4 coupled transfer and scattering formulations. Full-tensor support and validated numerical envelopes are distinguished in the conformance ledger.
 
 ## License
 
@@ -399,3 +403,9 @@ at your option.
 Unless you explicitly state otherwise, any contribution intentionally submitted
 for inclusion in the work by you, as defined in the Apache-2.0 license, shall be
 dual licensed as above, without any additional terms or conditions.
+
+## Numerical support
+
+The [numerical support guide](docs/numerical-support.md) records backend eligibility, typed failures and measured value/derivative limits, with reproducible reference calculations.
+
+Coupled simple-pole Green residues have a separate [source-jump contract](docs/coupled-pole-residue.md), including eligibility and numerical limits.

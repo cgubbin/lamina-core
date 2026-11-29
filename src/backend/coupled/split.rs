@@ -21,7 +21,20 @@
 //! through the jet algebra by Newton's method on `f g = p`, whose Jacobian is
 //! the same Sylvester matrix.
 
-use nalgebra::{DMatrix, DVector};
+//! Value diagnostics use a relative tolerance of 1e-6 for the factor-product
+//! residual, Bezout residual, idempotency and commutator. Coefficients are
+//! scaled by powers of max(1, ||K||_infinity), sample by sample. The factor
+//! residual includes the discarded long-division remainder because it checks
+//! the entire reconstructed characteristic polynomial. The column-equilibrated
+//! Sylvester reciprocal condition indicator must exceed f64::EPSILON. Numerical
+//! rank is counted above 1e-6 max(1, ||P||_infinity). These diagnostics delimit
+//! finite-precision support and do not certify a spectral search region.
+//!
+//! Derivative components must remain finite. Accuracy of first and second
+//! derivatives is independently exercised on analytic similarity references;
+//! the value residuals alone do not bound derivative forward error.
+//!
+use nalgebra::{ComplexField, DMatrix, DVector};
 
 use crate::{ComplexScalar, algebra::EntryAlgebra};
 
@@ -137,12 +150,49 @@ where
     )
 }
 
+/// Why a directional invariant-subspace construction was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ProjectorFailure {
+    #[error("directional roots could not be selected or continued")]
+    Selection,
+    #[error("directional factors have incompatible dimensions")]
+    Dimensions,
+    #[error("directional factor or generator is non-finite")]
+    NonFinite,
+    #[error("directional factors do not reproduce the characteristic polynomial")]
+    FactorResidual,
+    #[error("the directional factor Sylvester system is ill-conditioned")]
+    SylvesterCondition,
+    #[error("the directional Bezout identity has excessive residual")]
+    BezoutResidual,
+    #[error("the directional projector is not idempotent")]
+    Idempotency,
+    #[error("the directional projector has the wrong numerical rank")]
+    Rank,
+    #[error("the directional projector does not commute with its generator")]
+    Invariance,
+}
+
+/// Value-level diagnostics for one sample of an accepted split.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ProjectorEvidence {
+    pub(crate) factor_residual: f64,
+    pub(crate) sylvester_rcond: f64,
+    pub(crate) complementary_gap: f64,
+    pub(crate) bezout_residual: f64,
+    pub(crate) idempotency: f64,
+    pub(crate) rank: usize,
+    pub(crate) invariance: f64,
+}
+
 /// An outgoing (or forward) factor `f`, its complement `g`, and the
 /// projector onto the outgoing invariant subspace.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Split<A> {
     pub(crate) outgoing: Monic<A>,
     pub(crate) projector: Matrix<A>,
+    pub(crate) evidence: Vec<ProjectorEvidence>,
 }
 
 impl<A> Split<A>
@@ -150,10 +200,16 @@ where
     A: EntryAlgebra,
 {
     /// The split of `generator` whose outgoing roots are the roots of
-    /// `outgoing`; `None` when its projector is not idempotent (a branch
-    /// point, or roots that are not eigenvalues).
-    pub(crate) fn from_factor(generator: &Matrix<A>, outgoing: Monic<A>) -> Option<Self> {
+    /// `outgoing`, returning the cause when its factors or projector fail
+    /// numerical validation.
+    pub(crate) fn from_factor(
+        generator: &Matrix<A>,
+        outgoing: Monic<A>,
+    ) -> Result<Self, ProjectorFailure> {
         let like = generator.get(0, 0);
+        if outgoing.degree() * 2 != generator.rows() {
+            return Err(ProjectorFailure::Dimensions);
+        }
         let complement = Monic::characteristic(generator).quotient(&outgoing, like);
         Self::new(generator, outgoing, &complement)
     }
@@ -161,26 +217,31 @@ where
     /// The split of `generator` into roots of the given direction, chosen
     /// sample by sample from the values of `reference` and continued to
     /// `generator` (see [`continued`]), then refined through the jets;
-    /// `None` when a sample does not split evenly or has no split.
+    /// A selection failure means a sample has no usable directional split.
     pub(crate) fn select(
         generator: &Matrix<A>,
         reference: &Matrix<A>,
         direction: Direction,
-    ) -> Option<Self> {
+    ) -> Result<Self, ProjectorFailure> {
         let ordered = sample_matrices(generator)
             .iter()
             .zip(&sample_matrices(reference))
             .map(|(sample, reference)| continued(sample, reference, direction))
-            .collect::<Option<Vec<_>>>()?;
+            .collect::<Option<Vec<_>>>()
+            .ok_or(ProjectorFailure::Selection)?;
         Self::from_ordered(generator, &ordered)
     }
 
     /// The split of `generator` whose chosen roots are the first half of
     /// each sample's `ordered` roots, refined through the jets.
-    pub(crate) fn from_ordered(generator: &Matrix<A>, ordered: &[Vec<A::Scalar>]) -> Option<Self> {
+    pub(crate) fn from_ordered(
+        generator: &Matrix<A>,
+        ordered: &[Vec<A::Scalar>],
+    ) -> Result<Self, ProjectorFailure> {
         let like = generator.get(0, 0);
         let characteristic = Monic::characteristic(generator);
-        let (mut outgoing, mut complement) = factors(generator, ordered)?;
+        let (mut outgoing, mut complement) =
+            factors(generator, ordered).ok_or(ProjectorFailure::Dimensions)?;
 
         for _ in 0..NEWTON_STEPS {
             let residual = outgoing.multiply(&complement, like);
@@ -205,7 +266,11 @@ where
         Self::new(generator, outgoing, &complement)
     }
 
-    fn new(generator: &Matrix<A>, outgoing: Monic<A>, complement: &Monic<A>) -> Option<Self> {
+    fn new(
+        generator: &Matrix<A>,
+        outgoing: Monic<A>,
+        complement: &Monic<A>,
+    ) -> Result<Self, ProjectorFailure> {
         let like = generator.get(0, 0);
         let m = outgoing.degree();
         let unit = Matrix::from_fn(2 * m, 1, |row, _| {
@@ -215,26 +280,155 @@ where
                 like.zero_like()
             }
         });
-        let bezout = sylvester(&outgoing, complement, like).solve(&unit);
+        let system = sylvester(&outgoing, complement, like);
+        if !system.all_finite() || !generator.all_finite() {
+            return Err(ProjectorFailure::NonFinite);
+        }
+        let bezout = system.solve(&unit);
         let interpolant: Vec<A> = (0..m).map(|index| bezout.get(index, 0).clone()).collect();
         let projector = polynomial(&interpolant, generator).multiply(&complement.of(generator));
+        if !projector.all_finite() || !bezout.all_finite() {
+            return Err(ProjectorFailure::NonFinite);
+        }
 
-        // Idempotency is a property of the values: test it sample by sample
-        // without carrying the jets through the product.
-        let residual = sample_matrices(&projector)
-            .iter()
-            .map(|p| row_sum_norm(&(p * p - p)))
-            .fold(0.0, |a: f64, b| {
-                if a.is_nan() || b.is_nan() {
-                    f64::NAN
-                } else {
-                    a.max(b)
+        // Check each sample against its own scale. A large nonnormal sample
+        // must not relax acceptance of a different sample in the batch.
+        let characteristic = Monic::characteristic(generator);
+        let product = outgoing.multiply(complement, like);
+        let coefficient_values = |coefficients: &[A]| {
+            coefficients
+                .iter()
+                .map(|entry| entry.sample_values().collect::<Vec<_>>())
+                .collect::<Vec<_>>()
+        };
+        let actual = coefficient_values(&product.0);
+        let expected = coefficient_values(&characteristic.0);
+        let generators = sample_matrices(generator);
+        let projectors = sample_matrices(&projector);
+        let outgoing_values = coefficient_values(&outgoing.0);
+        let complementary_values = coefficient_values(&complement.0);
+        let systems = sample_matrices(&system);
+        let solutions = sample_matrices(&bezout);
+        let mut evidence = Vec::with_capacity(generators.len());
+        for (sample, (k, p)) in generators.iter().zip(&projectors).enumerate() {
+            let mut factor_residual = 0.0_f64;
+            let coordinate_scale = row_sum_norm(k).max(1.0);
+            for (degree, (a, b)) in actual.iter().zip(&expected).enumerate() {
+                // Dividing repeatedly avoids overflowing a scale power.
+                let mut error = try_f64((a[sample] - b[sample]).modulus());
+                for _ in degree..generator.rows() {
+                    error /= coordinate_scale;
                 }
+                if !error.is_finite() {
+                    return Err(ProjectorFailure::NonFinite);
+                }
+                factor_residual = factor_residual.max(error);
+            }
+            if factor_residual > PROJECTOR_TOLERANCE {
+                return Err(ProjectorFailure::FactorResidual);
+            }
+            let roots = |coefficients: &[Vec<A::Scalar>]| {
+                let degree = coefficients.len();
+                let companion = DMatrix::from_fn(degree, degree, |row, column| {
+                    if row == 0 {
+                        -coefficients[degree - 1 - column][sample]
+                    } else if row == column + 1 {
+                        nalgebra::convert(1.0)
+                    } else {
+                        nalgebra::convert(0.0)
+                    }
+                });
+                eigenvalues(&companion).ok_or(ProjectorFailure::Selection)
+            };
+            let forward_roots = roots(&outgoing_values)?;
+            let backward_roots = roots(&complementary_values)?;
+            let root_scale = forward_roots
+                .iter()
+                .chain(backward_roots.iter())
+                .map(|root| try_f64(root.modulus()))
+                .fold(f64::MIN_POSITIVE, f64::max);
+            let complementary_gap = forward_roots
+                .iter()
+                .flat_map(|a| {
+                    backward_roots
+                        .iter()
+                        .map(move |b| try_f64((*a - *b).modulus()) / root_scale)
+                })
+                .fold(f64::INFINITY, f64::min);
+            let matrix = &systems[sample];
+            // Column equilibration removes arbitrary polynomial-coordinate
+            // magnitudes from this condition indicator.
+            let mut equilibrated = matrix.clone();
+            // Replace x by scale*y before estimating conditioning. Different
+            // powers of a dimensional spectral coordinate otherwise make
+            // equivalent wavelength scales appear numerically ineligible.
+            let spectral_scale = root_scale.max(f64::MIN_POSITIVE);
+            for row in 0..2 * m {
+                for column in 0..2 * m {
+                    let shift = column % m;
+                    if let Some(degree) = row.checked_sub(shift) {
+                        if degree < m {
+                            let divisor: A::Scalar = nalgebra::convert(spectral_scale);
+                            for _ in degree..m {
+                                equilibrated[(row, column)] /= divisor;
+                            }
+                        }
+                    }
+                }
+            }
+            for mut column in equilibrated.column_iter_mut() {
+                let norm = column.norm();
+                if norm > nalgebra::convert(0.0) {
+                    column /= A::Scalar::from_real(norm);
+                }
+            }
+            let singular = equilibrated.svd(false, false).singular_values.map(try_f64);
+            let sylvester_rcond = singular.min() / singular.max();
+            if !sylvester_rcond.is_finite() || sylvester_rcond <= f64::EPSILON {
+                return Err(ProjectorFailure::SylvesterCondition);
+            }
+            let solution = &solutions[sample];
+            let mut rhs = DMatrix::zeros(2 * m, 1);
+            rhs[(0, 0)] = nalgebra::convert(1.0);
+            let bezout_residual = row_sum_norm(&(matrix * solution - &rhs))
+                / (row_sum_norm(matrix) * row_sum_norm(solution) + 1.0);
+            if !bezout_residual.is_finite() || bezout_residual > PROJECTOR_TOLERANCE {
+                return Err(ProjectorFailure::BezoutResidual);
+            }
+            let p_scale = row_sum_norm(p).max(1.0);
+            let idempotency = row_sum_norm(&(p * p - p)) / p_scale;
+            if !idempotency.is_finite() || idempotency > PROJECTOR_TOLERANCE {
+                return Err(ProjectorFailure::Idempotency);
+            }
+            let singular = p.clone().svd(false, false).singular_values.map(try_f64);
+            // For an exact oblique projector its nonzero singular values
+            // are at least one. The observed idempotency defect determines
+            // the noise floor around the zero singular values.
+            let rank = singular
+                .iter()
+                .filter(|&&s| s > PROJECTOR_TOLERANCE * p_scale)
+                .count();
+            if rank != m {
+                return Err(ProjectorFailure::Rank);
+            }
+            let invariance = row_sum_norm(&(k * p - p * k)) / (row_sum_norm(k).max(1.0) * p_scale);
+            if !invariance.is_finite() || invariance > PROJECTOR_TOLERANCE {
+                return Err(ProjectorFailure::Invariance);
+            }
+            evidence.push(ProjectorEvidence {
+                factor_residual,
+                sylvester_rcond,
+                complementary_gap,
+                bezout_residual,
+                idempotency,
+                rank,
+                invariance,
             });
-        let scale = projector.value_norm().max(1.0);
-        (residual <= PROJECTOR_TOLERANCE * scale).then_some(Self {
+        }
+        Ok(Self {
             outgoing,
             projector,
+            evidence,
         })
     }
 }
@@ -445,7 +639,12 @@ where
             )
             .map_or(0.0, |svd| {
                 let values = svd.singular_values.map(try_f64);
-                values.min() / values.max()
+                let largest = values.max();
+                if largest > 0.0 && values.iter().all(|value| value.is_finite()) {
+                    values.min() / largest
+                } else {
+                    0.0
+                }
             })
         })
         .fold(f64::INFINITY, f64::min)
@@ -523,7 +722,10 @@ mod tests {
             &[jet(C::new(1.0, 0.0)), jet(C::new(1.3, 0.0))],
             generator.get(0, 0),
         );
-        assert!(Split::from_factor(&generator, wrong).is_none());
+        assert_eq!(
+            Split::from_factor(&generator, wrong).unwrap_err(),
+            ProjectorFailure::FactorResidual
+        );
     }
 
     #[test]
@@ -547,6 +749,197 @@ mod tests {
     fn layer_cutoff_is_degenerate() {
         // At ξ² = ε the forward and backward roots meet at zero.
         let generator = region(&isotropic(C::new(2.25, 0.0)), 1.5).generator;
-        assert!(Split::select(&generator, &generator, Direction::Forward).is_none());
+        assert!(Split::select(&generator, &generator, Direction::Forward).is_err());
+    }
+}
+
+#[cfg(test)]
+mod audit_projectors {
+    use super::*;
+    use crate::backend::coupled::berreman::tests::{J, jet};
+    use num_complex::Complex64 as C;
+
+    #[test]
+    fn separated_jordan_group_matches_similarity_projector() {
+        for shear in [0.0, 1.0, 100.0] {
+            // K = S diag(J_+(1), J_-(-1)) S^-1,
+            // S = [[I, shear I], [0,I]]. The reference is S diag(I,0) S^-1.
+            let k = Matrix::<J>::from_fn(4, 4, |r, c| {
+                let value = if r == c {
+                    if r < 2 { 1.0 } else { -1.0 }
+                } else if (r, c) == (0, 1) || (r, c) == (2, 3) {
+                    1.0
+                } else if r < 2 && c == r + 2 {
+                    -2.0 * shear
+                } else {
+                    0.0
+                };
+                jet(C::from(value))
+            });
+            let factor = Monic::from_roots(&[jet(C::from(1.0)), jet(C::from(1.0))], k.get(0, 0));
+            let supplied = Split::from_factor(&k, factor).unwrap();
+            let ordered = vec![vec![
+                C::from(1.0),
+                C::from(1.0),
+                C::from(-1.0),
+                C::from(-1.0),
+            ]];
+            let refined = Split::from_ordered(&k, &ordered).unwrap();
+            let expected = Matrix::<J>::from_fn(4, 4, |r, c| {
+                jet(C::from(if r == c && r < 2 {
+                    1.0
+                } else if r < 2 && c == r + 2 {
+                    -shear
+                } else {
+                    0.0
+                }))
+            });
+            let value = &sample_matrices(&k)[0];
+            let identity = DMatrix::identity(4, 4);
+            let mut contour = DMatrix::zeros(4, 4);
+            for step in 0..256 {
+                let radius = C::from_polar(0.5, std::f64::consts::TAU * step as f64 / 256.0);
+                let resolvent = (&identity * (C::from(1.0) + radius) - value)
+                    .try_inverse()
+                    .unwrap();
+                contour += resolvent * (radius / 256.0);
+            }
+            for split in [supplied, refined] {
+                assert!(split.projector.subtract(&expected).value_norm() < 1e-10);
+                let value = &sample_matrices(&split.projector)[0];
+                assert!(row_sum_norm(&(value - &contour)) < 1e-10);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod audit_projector_derivatives {
+    use super::*;
+    use crate::ScalarAlgebra;
+    use crate::test_support::jet::HoloJ2;
+    use ndarray::arr0;
+    use num_complex::Complex64 as C;
+
+    #[test]
+    fn nonlinear_similarity_has_exact_first_and_second_projector_rates() {
+        let t = 0.7;
+        let constant = |x| HoloJ2::constant(arr0(C::from(x)));
+        let shear = HoloJ2::from_parts(
+            arr0(C::from(t * t)),
+            arr0(C::from(2.0 * t)),
+            arr0(C::from(2.0)),
+        );
+        let k = Matrix::from_fn(4, 4, |r, c| {
+            if r == c {
+                constant(if r < 2 { 1.0 } else { -1.0 })
+            } else if c == r + 2 {
+                ScalarAlgebra::scale(&shear, C::from(-2.0))
+            } else {
+                constant(0.0)
+            }
+        });
+        let ordered = vec![vec![
+            C::from(1.0),
+            C::from(1.0),
+            C::from(-1.0),
+            C::from(-1.0),
+        ]];
+        let split = Split::from_ordered(&k, &ordered).unwrap();
+        for r in 0..4 {
+            for c in 0..4 {
+                let p = split.projector.get(r, c);
+                let active = c == r + 2;
+                let value = if r == c && r < 2 {
+                    1.0
+                } else if active {
+                    -t * t
+                } else {
+                    0.0
+                };
+                assert!((p.value()[()] - value).norm() < 1e-12);
+                assert!((p.first()[()] - if active { -2.0 * t } else { 0.0 }).norm() < 1e-12);
+                assert!((p.second()[()] - if active { -2.0 } else { 0.0 }).norm() < 1e-12);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod audit_factor_failures {
+    use super::*;
+    use crate::backend::coupled::berreman::tests::{J, jet};
+    use num_complex::Complex64 as C;
+
+    #[test]
+    fn wrong_multiplicity_cannot_pass_as_an_idempotent_zero_projector() {
+        let k = Matrix::<J>::from_fn(4, 4, |r, c| {
+            jet(C::from(if r == c {
+                if r < 2 { 1.0 } else { -1.0 }
+            } else {
+                0.0
+            }))
+        });
+        let wrong = Monic::from_roots(&[jet(C::from(1.0))], k.get(0, 0));
+        assert_eq!(
+            Split::from_factor(&k, wrong).unwrap_err(),
+            ProjectorFailure::Dimensions
+        );
+        // The requested groups overlap at +1. Their Sylvester system
+        // is singular despite a valid characteristic product.
+        let f = Monic::from_roots(&[jet(C::from(1.0)), jet(C::from(-1.0))], k.get(0, 0));
+        assert!(Split::from_factor(&k, f).is_err());
+        let colliding = vec![vec![
+            C::from(1.0),
+            C::from(-1.0),
+            C::from(1.0),
+            C::from(-1.0),
+        ]];
+        assert!(Split::from_ordered(&k, &colliding).is_err());
+    }
+
+    #[test]
+    fn independent_complementary_gap_sweep_records_condition_loss() {
+        for gap in [1e6, 1.0, 1e-2, 1e-4, 1e-6] {
+            let k = Matrix::<J>::from_fn(4, 4, |r, c| {
+                jet(C::from(if r == c {
+                    if r < 2 { gap } else { -gap }
+                } else {
+                    0.0
+                }))
+            });
+            let f = Monic::from_roots(&[jet(C::from(gap)), jet(C::from(gap))], k.get(0, 0));
+            let split = Split::from_factor(&k, f).unwrap();
+            let e = &split.evidence[0];
+            assert_eq!(e.rank, 2);
+            assert!(e.factor_residual < 1e-12 && e.bezout_residual < 1e-12);
+            assert!(e.sylvester_rcond > 0.0);
+            for r in 0..4 {
+                for c in 0..4 {
+                    let expected = if r == c && r < 2 { 1.0 } else { 0.0 };
+                    assert!((split.projector.get(r, c).value()[()] - expected).norm() < 1e-10);
+                }
+            }
+        }
+    }
+    #[test]
+    fn a_large_sample_cannot_hide_an_inconsistent_small_sample() {
+        use crate::algebra::{ArrayJet0, RealParameter};
+        use ndarray::{Ix1, arr1};
+        type Batch = ArrayJet0<C, Ix1, RealParameter>;
+        let entry = |small: f64, large: f64| Batch::new(arr1(&[C::from(small), C::from(large)]));
+        let k = Matrix::from_fn(4, 4, |r, c| {
+            if r == c {
+                let sign = if r < 2 { 1.0 } else { -1.0 };
+                entry(sign, sign * 1e6)
+            } else {
+                entry(0.0, 0.0)
+            }
+        });
+        let f = Monic::from_roots(&[entry(1.1, 1e6), entry(1.2, 1e6)], k.get(0, 0));
+        assert_eq!(
+            Split::from_factor(&k, f).unwrap_err(),
+            ProjectorFailure::FactorResidual
+        );
     }
 }

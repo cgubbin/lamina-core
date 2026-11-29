@@ -103,6 +103,28 @@ impl<A> Region<A> {
     }
 }
 
+/// Both longitudinal components are used by the Berreman field maps,
+/// including when the material declares itself isotropic.
+fn check_normal_components<A: EntryAlgebra>(
+    region: StackRegion,
+    tensors: &[ConstitutiveTensor<A>; 2],
+) -> Result<(), ConstitutiveError>
+where
+    A::Scalar: ComplexScalar,
+{
+    for tensor in tensors {
+        let normal = match tensor {
+            ConstitutiveTensor::Isotropic(value) => value,
+            ConstitutiveTensor::Diagonal(values) => &values[2],
+            ConstitutiveTensor::Full(values) => &values[2][2],
+        };
+        if normal.sample_values().any(|v| v == nalgebra::convert(0.0)) {
+            return Err(ConstitutiveError::NormalComponentVanishes { region });
+        }
+    }
+    Ok(())
+}
+
 impl<A> Region<A>
 where
     A: ScalarAlgebra,
@@ -126,6 +148,7 @@ where
         }
         let tensors =
             A::constitutive_tensors(region, material, coordinates.vacuum_angular_wavenumber())?;
+        check_normal_components(region, &tensors)?;
 
         Ok(Self::new(
             &tensors,
@@ -163,6 +186,7 @@ where
             material,
             coordinates.vacuum_angular_wavenumber(),
         )?;
+        check_normal_components(region, &tensors)?;
 
         Ok(Region::new(
             &tensors,
@@ -358,6 +382,8 @@ pub(crate) mod tests {
 
     /// A random tensor with `T_ji = conjugate(T_ij)`, or `T_ij` without
     /// `conjugate`, and diagonal shifted by 2.
+    // Paired symmetric writes deliberately share explicit matrix indices.
+    #[allow(clippy::needless_range_loop)]
     pub(crate) fn random_tensor(seed: &mut u64, conjugate: bool) -> [[C; 3]; 3] {
         let mut entries = [[C::new(0.0, 0.0); 3]; 3];
         for row in 0..3 {

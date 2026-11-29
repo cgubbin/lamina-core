@@ -372,6 +372,14 @@ where
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum ExteriorSelectionError {
+    /// Numerical evidence for the selected invariant subspace failed.
+    #[error("the {side:?} exterior projector failed: {cause}")]
+    Projector {
+        side: StackSide,
+        #[source]
+        cause: super::coupled::split::ProjectorFailure,
+    },
+
     #[error(transparent)]
     Constitutive(#[from] ConstitutiveError),
 

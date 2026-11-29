@@ -4,7 +4,11 @@
 //! series. The exponent `s` is chosen once from the values of every sample, so
 //! the same arithmetic is applied to every derivative component: the result is
 //! entire in the entries of `A`, with no eigenvalues, and so holds at
-//! degenerate and defective matrices alike.
+//! degenerate and defective matrices alike in exact arithmetic. Finite
+//! precision can lose accuracy under strong nonnormality. Derivative
+//! intermediates can overflow even when the final mathematical rate is finite.
+//! Checked characteristic evaluation inspects every component of the returned
+//! characteristic jet.
 
 use crate::algebra::EntryAlgebra;
 
@@ -14,8 +18,8 @@ use super::matrix::Matrix;
 /// error is below `2⁻¹⁷ / 17! ≈ 2·10⁻²⁰`.
 const TAYLOR_DEGREE: u32 = 16;
 
-/// Largest squaring count; beyond it every representable result has
-/// overflowed.
+/// Work bound for scaling finite inputs. This does not establish that every
+/// exponential or derivative within the bound is representable.
 const MAX_SQUARINGS: u32 = 1100;
 
 /// `exp(A)` of a square matrix.
@@ -137,5 +141,98 @@ mod tests {
             let nearby = derivative_at(p);
             assert!((nearby.first()[()] - at_zero.first()[()]).norm() < 1e-4);
         }
+    }
+}
+
+#[cfg(test)]
+mod support_audit {
+    use super::*;
+    use crate::test_support::jet::HoloJ2;
+    use ndarray::arr0;
+    use num_complex::Complex64 as C;
+
+    #[test]
+    fn nonnormal_exponential_value_and_two_rates_have_independent_references() {
+        // A(p) = lambda I + [[0,s],[p,0]]. At p=0 the nilpotent
+        // expansion gives all three reference matrices without an eigensolve
+        // or the production matrix exponential.
+        for lambda in [-0.2_f64, -10.0, -100.0, -700.0] {
+            for shear in [1.0_f64, 1e2, 1e4, 1e6, 1e10, 1e12] {
+                let constant = |v| HoloJ2::constant(arr0(C::from(v)));
+                let a = Matrix::from_fn(2, 2, |row, column| match (row, column) {
+                    (0, 0) | (1, 1) => constant(lambda),
+                    (0, 1) => constant(shear),
+                    _ => HoloJ2::from_parts(
+                        arr0(C::from(0.0)),
+                        arr0(C::from(1.0)),
+                        arr0(C::from(0.0)),
+                    ),
+                });
+                let result = exponential(&a);
+                let expected = [
+                    [[1.0, shear], [0.0, 1.0]],
+                    [[shear / 2.0, shear * shear / 6.0], [1.0, shear / 2.0]],
+                    [
+                        [shear * shear / 12.0, shear.powi(3) / 60.0],
+                        [shear / 3.0, shear * shear / 12.0],
+                    ],
+                ];
+                let mut error = [0.0_f64; 3];
+                let mut scale = [0.0_f64; 3];
+                // Keep row/column indexing aligned across the three analytic jet matrices.
+                #[allow(clippy::needless_range_loop)]
+                for row in 0..2 {
+                    for column in 0..2 {
+                        let jet = result.get(row, column);
+                        let actual = [jet.value()[()], jet.first()[()], jet.second()[()]];
+                        for order in 0..3 {
+                            let reference = lambda.exp() * expected[order][row][column];
+                            error[order] = error[order].max((actual[order] - reference).norm());
+                            scale[order] = scale[order].max(reference.abs());
+                        }
+                    }
+                }
+                let relative = std::array::from_fn::<_, 3, _>(|order| error[order] / scale[order]);
+                eprintln!("lambda={lambda} shear={shear:e} errors={relative:?}");
+                if shear <= 1e4 {
+                    assert!(
+                        relative.iter().all(|e| e.is_finite() && *e < 1e-8),
+                        "{relative:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod derivative_range_audit {
+    use super::*;
+    use crate::test_support::jet::HoloJ2;
+    use ndarray::arr0;
+    use num_complex::Complex64 as C;
+
+    #[test]
+    fn finite_value_and_first_rate_do_not_guarantee_a_representable_second_rate() {
+        // exp(-700 + 1e180 p) at p=0 has finite value and two finite
+        // mathematical rates. The intermediate squared rate overflows f64
+        // before the large damping factor can reduce it.
+        let a = Matrix::from_fn(1, 1, |_, _| {
+            HoloJ2::from_parts(
+                arr0(C::from(-700.0)),
+                arr0(C::from(1e180)),
+                arr0(C::from(0.0)),
+            )
+        });
+        let result = exponential(&a);
+        let jet = result.get(0, 0);
+        assert!(jet.value()[()].re.is_finite());
+        assert!(jet.first()[()].re.is_finite());
+        assert!((jet.value()[()].re / (-700.0_f64).exp() - 1.0).abs() < 1e-8);
+        let exact_first = (1e180_f64.ln() - 700.0).exp();
+        assert!((jet.first()[()].re / exact_first - 1.0).abs() < 1e-8);
+        let exact_second = (2.0_f64 * 1e180_f64.ln() - 700.0).exp();
+        assert!(exact_second.is_finite() && exact_second > 0.0);
+        assert!(!jet.second()[()].norm().is_finite());
     }
 }
