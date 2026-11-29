@@ -33,6 +33,10 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Transfer4Error {
+    /// The normal-field elimination requires a nonzero vacuum wavenumber.
+    #[error("the Berreman normal-field elimination requires k0 != 0")]
+    ZeroVacuumWavenumber,
+
     #[error(transparent)]
     Termination(#[from] TerminationError),
 
@@ -41,6 +45,14 @@ pub enum Transfer4Error {
 
     #[error(transparent)]
     Channel(#[from] ChannelError),
+
+    /// A directional exterior projector failed its numerical checks.
+    #[error("the {side:?} exterior projector failed: {cause}")]
+    Projector {
+        side: StackSide,
+        #[source]
+        cause: super::coupled::split::ProjectorFailure,
+    },
 
     /// The supplied outgoing wavenumbers of a side do not span an invariant
     /// subspace of its exterior: an exterior branch point, or values that are
@@ -58,8 +70,12 @@ pub enum Transfer4Error {
 }
 
 impl CoupledError for Transfer4Error {
-    fn exterior(side: StackSide) -> Self {
-        Self::Exterior { side }
+    fn zero_wavenumber() -> Self {
+        Self::ZeroVacuumWavenumber
+    }
+
+    fn exterior(side: StackSide, cause: super::coupled::split::ProjectorFailure) -> Self {
+        Self::Projector { side, cause }
     }
 }
 

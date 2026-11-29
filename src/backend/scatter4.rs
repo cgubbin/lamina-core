@@ -20,6 +20,15 @@
 //! it is refused with [`Scatter4Error::DefectiveLayer`], and
 //! [`Transfer4`](crate::backend::Transfer4) is authoritative there.
 //!
+//! Checked characteristic evaluation refuses an ill-conditioned intermediate
+//! pivot with [`Scatter4Error::IllConditionedPivot`]. For each pivot before a
+//! finite layer, it requires finite jet components and a reciprocal 2-norm
+//! condition estimate greater than the square root of the scalar's machine
+//! epsilon at every sample. This is a local screening criterion. The final
+//! block is allowed to be singular, so a mode can have a finite characteristic
+//! zero. Raw determinant, driven response and retained solves keep their
+//! existing treatment of these pivots.
+//!
 //! By default the split is chosen at the real point `(Re k₀, Re k∥)` — by
 //! `Im n`, or the sign of `S_z` for a real `n` — and continued to the
 //! evaluation point by matching each eigenvalue to the nearest one there. It
@@ -28,12 +37,14 @@
 //! [`Scatter4::continued_from`] instead chooses it at a fixed reference point
 //! and tracks the eigenvalues along the segment to each evaluation point, in
 //! steps short against the distance between the forward and the backward
-//! eigenvalues: the characteristic is then holomorphic over a region
-//! star-shaped about the reference point that holds no layer branch point,
-//! and an evaluation whose segment comes near one is refused
-//! ([`Scatter4Error::Continuation`]).
+//! eigenvalues. The continuation is defined along these segments. A segment
+//! that approaches a layer branch point is refused
+//! ([`Scatter4Error::Continuation`]). A holomorphic characteristic on a region
+//! also requires regular exterior and layer basis coordinates and a regular
+//! elimination representation there. Pointwise checks do not certify those
+//! conditions across a region.
 
-use nalgebra::ComplexField;
+use nalgebra::{ComplexField, RealField};
 use ndarray::Dimension;
 use num_traits::One;
 
@@ -51,7 +62,7 @@ use crate::{
             matrix::Matrix,
             matrix::sample_matrices,
             modal::Modal,
-            split::{Direction, Split, classify, matched, separation, try_f64},
+            split::{Direction, Split, classify, conditioning, matched, separation, try_f64},
         },
     },
     input::CanonicalStack,
@@ -63,6 +74,10 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Scatter4Error {
+    /// The normal-field elimination requires a nonzero vacuum wavenumber.
+    #[error("the Berreman normal-field elimination requires k0 != 0")]
+    ZeroVacuumWavenumber,
+
     #[error(transparent)]
     Termination(#[from] TerminationError),
 
@@ -71,6 +86,14 @@ pub enum Scatter4Error {
 
     #[error(transparent)]
     Channel(#[from] ChannelError),
+
+    /// A directional exterior projector failed its numerical checks.
+    #[error("the {side:?} exterior projector failed: {cause}")]
+    Projector {
+        side: StackSide,
+        #[source]
+        cause: super::coupled::split::ProjectorFailure,
+    },
 
     /// The supplied outgoing wavenumbers of a side do not span an invariant
     /// subspace of its exterior.
@@ -85,6 +108,19 @@ pub enum Scatter4Error {
     )]
     DefectiveLayer { layer: FiniteLayerIndex },
 
+    /// The layer's projector could not be validated.
+    #[error("the directional projector of layer {layer:?} failed: {cause}")]
+    LayerProjector {
+        layer: FiniteLayerIndex,
+        #[source]
+        cause: super::coupled::split::ProjectorFailure,
+    },
+
+    /// A checked characteristic could not eliminate the interface before
+    /// this finite layer. This failure does not identify a modal pole.
+    #[error("ill-conditioned intermediate Scatter4 pivot before layer {layer:?}")]
+    IllConditionedPivot { layer: FiniteLayerIndex },
+
     /// A forward and a backward eigenvalue of a layer approach between the
     /// reference point of a continued split and the evaluation point: a layer
     /// branch point near the region. The transfer backend is exact there.
@@ -96,8 +132,12 @@ pub enum Scatter4Error {
 }
 
 impl CoupledError for Scatter4Error {
-    fn exterior(side: StackSide) -> Self {
-        Self::Exterior { side }
+    fn zero_wavenumber() -> Self {
+        Self::ZeroVacuumWavenumber
+    }
+
+    fn exterior(side: StackSide, cause: super::coupled::split::ProjectorFailure) -> Self {
+        Self::Projector { side, cause }
     }
 }
 
@@ -105,7 +145,7 @@ impl CoupledError for Scatter4Error {
 ///
 /// By default each layer's split is classified at the real point of each
 /// evaluation. [`Scatter4::continued_from`] fixes it at one reference point
-/// instead, for a characteristic holomorphic over a whole chart region.
+/// instead, to continue the layer splits across a chart region.
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct Scatter4 {
     /// The reference point `(k₀, k∥)` of a continued split.
@@ -173,8 +213,8 @@ impl<A: EntryAlgebra> EigenLayer<A> {
 fn sweep<A: EntryAlgebra>(
     context: &crate::backend::coupled::CoupledContext<A>,
     layers: &[EigenLayer<A>],
-    retain: bool,
-) -> Solved<A> {
+    request: RunMode,
+) -> Result<Solved<A>, Scatter4Error> {
     let (left, right) = (
         &context.boundary(StackSide::Left).outgoing,
         &context.boundary(StackSide::Right).outgoing,
@@ -187,8 +227,13 @@ fn sweep<A: EntryAlgebra>(
     let mut state = (left.clone(), left_incoming);
     // Each step: Z, exp(−i d K⁻) of its layer, and the state on its left.
     let mut steps = Vec::with_capacity(layers.len());
-    for layer in layers {
+    for (index, layer) in layers.iter().enumerate() {
         let pivot = state.0.hstack(&layer.forward.scale(minus_one));
+        if request == RunMode::CheckedCharacteristic && !usable_spectral_pivot(&pivot) {
+            return Err(Scatter4Error::IllConditionedPivot {
+                layer: FiniteLayerIndex::new(index),
+            });
+        }
         characteristic = characteristic.multiply(&pivot.determinant());
         let elimination = pivot.solve(&layer.backward.hstack(&state.1.scale(minus_one)));
         let lower = elimination.rows_in(m..2 * m);
@@ -207,6 +252,8 @@ fn sweep<A: EntryAlgebra>(
         ));
     }
 
+    // The final determinant can vanish at a physical mode. Checked evaluation
+    // reads that determinant independently of whether the driven solve is finite.
     let pivot = state.0.hstack(&right.scale(minus_one));
     characteristic = characteristic.multiply(&pivot.determinant());
     let last = pivot.solve(&right_incoming.subtract(&state.1));
@@ -231,18 +278,32 @@ fn sweep<A: EntryAlgebra>(
     states.reverse();
     basis.reverse();
 
-    Solved {
+    Ok(Solved {
         characteristic,
         left: backward,
         right: last.rows_in(m..2 * m),
-        states: retain.then_some((
+        states: request.is_requested().then_some((
             states,
             Modal {
                 system: pivot,
                 basis,
             },
         )),
+    })
+}
+
+fn usable_spectral_pivot<A: EntryAlgebra>(pivot: &Matrix<A>) -> bool {
+    fn margin<R: RealField>() -> f64 {
+        // Leave about half the significand for an error amplified by the
+        // inverse. This is a value-level screening heuristic.
+        try_f64(R::default_epsilon()).sqrt()
     }
+
+    if !pivot.all_finite() {
+        return false;
+    }
+    let rcond = conditioning(pivot);
+    rcond > margin::<<A::Scalar as ComplexField>::RealField>()
 }
 
 impl Scatter4 {
@@ -282,9 +343,16 @@ impl Scatter4 {
         J::Scalar: ComplexScalar,
         J::Dimension: Dimension,
     {
-        let defective = |index| Scatter4Error::DefectiveLayer {
-            layer: FiniteLayerIndex::new(index),
-        };
+        // Refuse the coordinate before constructing reference generators or
+        // tracing a layer split in the continued backend.
+        if coordinates
+            .vacuum_angular_wavenumber()
+            .value()
+            .iter()
+            .any(|value| *value == J::Scalar::from_real(nalgebra::convert(0.0)))
+        {
+            return Err(Scatter4Error::ZeroVacuumWavenumber);
+        }
         let splits: LayerSplits<'_, J> = match self.reference {
             None => {
                 let real = |jet: &J| {
@@ -302,13 +370,28 @@ impl Scatter4 {
                         &references[index].0.generator,
                         Direction::Forward,
                     )
-                    .ok_or(defective(index))
+                    .map_err(|cause| match cause {
+                        super::coupled::split::ProjectorFailure::Selection => {
+                            Scatter4Error::DefectiveLayer {
+                                layer: FiniteLayerIndex::new(index),
+                            }
+                        }
+                        cause => Scatter4Error::LayerProjector {
+                            layer: FiniteLayerIndex::new(index),
+                            cause,
+                        },
+                    })
                 })
             }
             Some(reference) => {
                 let roots = continued_roots::<J, E, M>(reference, coordinates, stack, channel)?;
                 Box::new(move |index, region: &Region<J::Inline>| {
-                    Split::from_ordered(&region.generator, &roots[index]).ok_or(defective(index))
+                    Split::from_ordered(&region.generator, &roots[index]).map_err(|cause| {
+                        Scatter4Error::LayerProjector {
+                            layer: FiniteLayerIndex::new(index),
+                            cause,
+                        }
+                    })
                 })
             }
         };
@@ -319,7 +402,7 @@ impl Scatter4 {
             exterior,
             channel,
             request,
-            |context, layers, retain| {
+            |context, layers, _| {
                 let eigen = layers
                     .iter()
                     .enumerate()
@@ -328,7 +411,7 @@ impl Scatter4 {
                         Ok(EigenLayer::new(region, &split, thickness, channel))
                     })
                     .collect::<Result<Vec<_>, Scatter4Error>>()?;
-                Ok(sweep(context, &eigen, retain))
+                sweep(context, &eigen, request)
             },
         )
     }
@@ -447,4 +530,7 @@ where
     Ok(roots)
 }
 
-coupled_backend!(Scatter4, Scatter4Error);
+coupled_backend!(Scatter4, Scatter4Error, CheckedCharacteristic);
+
+#[cfg(test)]
+mod regularity_tests;

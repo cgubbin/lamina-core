@@ -485,3 +485,6 @@ pub use evaluate::{
     ModalNormalizationBackend, PoleNormalizationData, PoleNormalizationError,
     PoleNormalizationInput, PoleNormalizationSettings, PoleVariable,
 };
+
+/// Coupled unit tangential-jump Green residues and eligibility evidence.
+pub use backend::{CoupledPoleError, CoupledPoleOrder, CoupledPolePoint, CoupledPoleResidue};

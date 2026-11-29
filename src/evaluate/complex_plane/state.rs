@@ -160,3 +160,42 @@ where
         self.solution().determinant()
     }
 }
+
+impl<M>
+    ComplexPlaneState<
+        '_,
+        crate::ModeJet1<num_complex::Complex64, ndarray::Ix0>,
+        M,
+        crate::backend::CoupledWorkspace<crate::ModeJet1<num_complex::Complex64, ndarray::Ix0>>,
+    >
+{
+    /// Green residue for a unit tangential source jump at an isolated simple pole.
+    ///
+    /// Seed the declared spectral coordinate with one and the held coordinate
+    /// with zero. Material and exterior jets must contain their complete analytic
+    /// spectral derivatives, including dispersion. `order` is reconciled search
+    /// evidence on this sheet, supplied by the caller, not inferred from nullity.
+    /// Source and observer lie strictly inside finite layers. This optional
+    /// analytic basis propagation can fail earlier than driven Scatter4 in thick
+    /// evanescent stacks. No adaptive basis switching or zero substitution occurs.
+    pub fn coupled_pole_residue(
+        &self,
+        variable: crate::PoleVariable,
+        order: crate::CoupledPoleOrder,
+        source: crate::CoupledPolePoint,
+        observer: crate::CoupledPolePoint,
+    ) -> Result<crate::CoupledPoleResidue, crate::CoupledPoleError> {
+        use num_complex::Complex64 as C;
+        let k = self.coordinates().vacuum_angular_wavenumber().first()[()];
+        let b = self.coordinates().parallel_angular_wavenumber().first()[()];
+        let expected = match variable {
+            crate::PoleVariable::K0AtFixedBeta => (C::from(1.), C::from(0.)),
+            crate::PoleVariable::BetaAtFixedK0 => (C::from(0.), C::from(1.)),
+        };
+        if (k, b) != expected {
+            return Err(crate::CoupledPoleError::InvalidSpectralSeed);
+        }
+        self.workspace()
+            .source_jump_residue(variable, order, source, observer)
+    }
+}

@@ -1,9 +1,28 @@
 # Changelog
 
-The lamina crates (lamina-units, lamina-core, lamina-materials, lamina-mode) are
-released in step until 1.0. Each entry names any shared convention it changes.
+The Lamina crates use independent package versions. Compatibility is validated
+for an explicit source/artifact tuple; it does not require equal version numbers.
+Each entry names any shared convention it changes.
 
 ## Unreleased
+
+- Add independent planar Maxwell/Fresnel conformance references, including rotated electric and magnetic tensors, reciprocity port phases, flux/absorption balance, physical derivatives and thick scattering limits. Reconcile backend and example documentation with implemented APIs.
+
+- Add an opt-in coupled unit tangential-jump Green-residue operation on retained spectral states, with explicit count, nullity and transversality evidence. Validate physical field and residue rates against independently re-solved Maxwell references.
+
+Added:
+
+- Berreman evaluators name zero isotropic normal components with the affected
+  region and reject k0 = 0 with ZeroVacuumWavenumber. The numerical support
+  guide records coordinate, absorption, nonnormality and derivative limits.
+- Directional projectors validate factor products, the Bezout solve,
+  idempotency, numerical rank and invariance per sample. Failures carry a
+  `backend::ProjectorFailure` cause through exterior and layer errors.
+  Repeated eigenvalues inside a separated directional group remain supported.
+- Checked Scatter4 characteristics report `Scatter4Error::IllConditionedPivot`
+  before dividing by an unreliable intermediate interface block. Exact zeros
+  of the final block remain evaluable. The driven and raw evaluation paths
+  keep their existing handling of these pivots.
 
 ## 0.2.0 (2026-11-27)
 

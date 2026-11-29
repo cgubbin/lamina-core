@@ -43,7 +43,8 @@ mod workspace;
 
 pub use channel::{Channel, ChannelError};
 pub use coupled::{
-    CoupledContext, CoupledEntries, CoupledSolution, CoupledWorkspace, FieldWeights,
+    CoupledContext, CoupledEntries, CoupledPoleError, CoupledPoleOrder, CoupledPolePoint,
+    CoupledPoleResidue, CoupledSolution, CoupledWorkspace, FieldWeights, ProjectorFailure,
 };
 pub(crate) use exterior::ExteriorContext;
 #[cfg(test)]
@@ -81,6 +82,7 @@ fn scalar_polarisation(channel: Channel) -> Result<crate::Polarisation, ChannelE
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RunMode {
     ResponseOnly,
+    CheckedCharacteristic,
     InternalFields,
 }
 
@@ -138,6 +140,22 @@ where
     ) -> Result<PlaneWaveSolution<Self::Entries>, Self::Error>
     where
         J: TensorConstitutiveLift<Domain, M>;
+
+    /// The checked spectral characteristic, allowing additional numerical
+    /// refusal without requiring conversion of a driven solution.
+    fn solve_for_checked_determinant<M>(
+        &self,
+        coordinates: &CanonicalCoordinates<J>,
+        stack: &CanonicalStack<M, J>,
+        exterior: &ExteriorWavevectors<J>,
+        channel: Channel,
+    ) -> Result<<Self::Entries as ProjectPlaneWaveModeDeterminant>::Determinant, Self::Error>
+    where
+        J: TensorConstitutiveLift<Domain, M>,
+        Self::Entries: ProjectPlaneWaveModeDeterminant,
+    {
+        self.solve_determinant(coordinates, stack, exterior, channel)
+    }
 
     /// Solve the problem while retaining intermediate state required for
     /// subsequent field or mode reconstruction.

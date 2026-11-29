@@ -36,6 +36,7 @@ pub(crate) mod exponential;
 pub(crate) mod integral;
 pub(crate) mod matrix;
 pub(crate) mod modal;
+pub(crate) mod pole;
 pub(crate) mod solution;
 pub(crate) mod split;
 
@@ -67,7 +68,9 @@ use matrix::Matrix;
 use split::{Direction, Monic, Split};
 
 pub use modal::CoupledModeCandidate;
+pub use pole::{CoupledPoleError, CoupledPoleOrder, CoupledPolePoint, CoupledPoleResidue};
 pub use solution::{CoupledSolution, FieldWeights};
+pub use split::ProjectorFailure;
 
 /// The errors a 4×4 backend reports while setting up a stack.
 pub(crate) trait CoupledError:
@@ -75,7 +78,8 @@ pub(crate) trait CoupledError:
 {
     /// The supplied outgoing waves of `side` do not span an invariant
     /// subspace of its exterior.
-    fn exterior(side: StackSide) -> Self;
+    fn exterior(side: StackSide, cause: split::ProjectorFailure) -> Self;
+    fn zero_wavenumber() -> Self;
 }
 
 /// The boundary subspace of one side at its outermost interface.
@@ -151,7 +155,7 @@ impl<A: EntryAlgebra> Boundary<A> {
             StackSide::Left => outward.iter().map(A::negate).collect(),
         };
         let split = Split::from_factor(generator, Monic::from_roots(&roots, like))
-            .ok_or_else(|| Error::exterior(side))?;
+            .map_err(|cause| Error::exterior(side, cause))?;
         let reference = Matrix::unit_columns(generator.rows(), &reference_positions(channel), like);
         let outgoing = split.projector.multiply(&reference);
 
@@ -310,7 +314,10 @@ where
             Region::evaluate::<E, M, ExteriorSelectionError>(name, material, coordinates, channel)?;
         Split::select(&region.generator, &region.generator, direction)
             .map(|split| split.outgoing.0)
-            .ok_or(ExteriorSelectionError::BranchPoint { side })
+            .map_err(|cause| match cause {
+                split::ProjectorFailure::Selection => ExteriorSelectionError::BranchPoint { side },
+                cause => ExteriorSelectionError::Projector { side, cause },
+            })
     };
 
     let roots = if A::is_separable(material) {
@@ -383,6 +390,14 @@ where
     J::Scalar: ComplexScalar,
     J::Dimension: Dimension,
 {
+    if coordinates
+        .vacuum_angular_wavenumber()
+        .value()
+        .iter()
+        .any(|value| *value == J::Scalar::from_real(nalgebra::convert(0.0)))
+    {
+        return Err(Error::zero_wavenumber());
+    }
     check_exterior_pattern(stack, exterior)?;
     let boundary = |side, material, termination, branch| {
         Boundary::new::<J, E, M, Error>(side, coordinates, material, termination, branch, channel)
@@ -535,7 +550,7 @@ where
 /// Implement [`Backend`](crate::Backend) for a 4×4 backend with an
 /// `accumulate` method.
 macro_rules! coupled_backend {
-    ($backend:ty, $error:ty) => {
+    ($backend:ty, $error:ty $(, $checked_request:ident)?) => {
         impl<J, Domain> $crate::backend::Backend<J, Domain> for $backend
         where
             J: $crate::algebra::InlineJet,
@@ -596,6 +611,30 @@ macro_rules! coupled_backend {
                     $crate::PlaneWaveDeterminant::new(accumulated.into_characteristic())
                 })
             }
+
+            $(
+                fn solve_for_checked_determinant<M>(
+                    &self,
+                    coordinates: &$crate::CanonicalCoordinates<J>,
+                    stack: &$crate::input::CanonicalStack<M, J>,
+                    exterior: &$crate::ExteriorWavevectors<J>,
+                    channel: $crate::Channel,
+                ) -> Result<
+                    <Self::Entries as $crate::observable::ProjectPlaneWaveModeDeterminant>::Determinant,
+                    Self::Error,
+                >
+                where
+                    J: $crate::material::TensorConstitutiveLift<Domain, M>,
+                {
+                    Self::accumulate::<J, Domain, M>(
+                        self, coordinates, stack, exterior, channel,
+                        $crate::backend::RunMode::$checked_request,
+                    )
+                    .map(|accumulated| {
+                        $crate::PlaneWaveDeterminant::new(accumulated.into_characteristic())
+                    })
+                }
+            )?
 
             fn retain<M>(
                 &self,
@@ -924,3 +963,6 @@ where
         self.excitation(incident_side, wave)?.fields(region, depth)
     }
 }
+
+#[cfg(test)]
+mod pole_tests;

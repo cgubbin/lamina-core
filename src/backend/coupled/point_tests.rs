@@ -127,11 +127,11 @@ where
         let split = Split::select(&array.generator, &array.generator, Direction::Forward);
         let split_point = Split::select(&point.generator, &point.generator, Direction::Forward);
         match (split, split_point) {
-            (Some(array), Some(point)) => {
+            (Ok(array), Ok(point)) => {
                 assert_same(&array.projector, &point.projector, "projector");
                 splits += 1;
             }
-            (None, None) => {}
+            (Err(a), Err(b)) => assert_eq!(a, b),
             _ => panic!("the split exists on one form only"),
         }
     }
