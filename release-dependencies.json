@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "package": "lamina-core",
+  "siblings": {
+    "lamina-units": {
+      "ref": "75d76a2d2f84ba99c9f0843d63e1cb00cd5fc9ff",
+      "version": "0.1.1"
+    }
+  },
+  "scientific_evidence": [
+    "Reviewed source integration, 29 November 2026; numerical test/reference inputs are retained in this source tree."
+  ]
+}
