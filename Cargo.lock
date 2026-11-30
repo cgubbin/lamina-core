@@ -41,11 +41,27 @@ dependencies = [
 
 [[package]]
 name = "lamina-core"
-version = "0.2.1"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c4c329f45b911b692758448032bd8329e73bfe1dc0f7aea3135cff8ee50cf961"
+dependencies = [
+ "itertools",
+ "lamina-units 0.1.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "nalgebra",
+ "ndarray",
+ "num-complex",
+ "num-traits",
+ "thiserror",
+]
+
+[[package]]
+name = "lamina-core"
+version = "0.2.2"
 dependencies = [
  "approx",
  "itertools",
- "lamina-units",
+ "lamina-core 0.2.0",
+ "lamina-units 0.1.1",
  "nalgebra",
  "ndarray",
  "num-complex",
@@ -56,6 +72,16 @@ dependencies = [
 [[package]]
 name = "lamina-units"
 version = "0.1.1"
+dependencies = [
+ "num-traits",
+ "thiserror",
+]
+
+[[package]]
+name = "lamina-units"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a94f7cd2ed77b1951f1bb3947050a375c2846fc6f2d804d14e2efa5f9c7d50f8"
 dependencies = [
  "num-traits",
  "thiserror",

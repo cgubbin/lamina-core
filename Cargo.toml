@@ -1,6 +1,6 @@
 [package]
 name = "lamina-core"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 rust-version = "1.85"
 authors = ["Christopher R. Gubbin <cgubbin@gmail.com>"]
@@ -28,6 +28,8 @@ thiserror = "2.0.18"
 lamina-units = { version = "0.1.1", path = "../lamina-units" }
 
 [dev-dependencies]
+# Same-environment bit-preservation reference; not a runtime dependency.
+lamina-core-reference = { package = "lamina-core", version = "=0.2.0" }
 approx = { version = "0.5.1", features = ["num-complex"] }
 
 
