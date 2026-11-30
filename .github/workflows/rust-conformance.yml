@@ -1,0 +1,41 @@
+name: Rust conformance
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rust: ["1.85.0", "stable"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: lamina-core
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check tag and load pinned inputs
+        id: deps
+        working-directory: lamina-core
+        run: |
+          python3 .scripts/release_metadata.py outputs
+      - uses: actions/checkout@v4
+        with:
+          repository: cgubbin/lamina-units
+          ref: ${{ steps.deps.outputs.lamina_units }}
+          path: lamina-units
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ matrix.rust }}
+      - name: Verify pinned sources
+        working-directory: lamina-core
+        run: python3 .scripts/release_metadata.py verify
+      - name: Scientific and regression source tests
+        working-directory: lamina-core
+        shell: bash
+        run: cargo test --locked --profile release-test --all-targets --all-features 2>&1 | tee "$RUNNER_TEMP/lamina-core-source-tests.log"

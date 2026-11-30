@@ -4,7 +4,18 @@ The Lamina crates use independent package versions. Compatibility is validated
 for an explicit source/artifact tuple; it does not require equal version numbers.
 Each entry names any shared convention it changes.
 
-## 0.2.1 (2026-11-29)
+## 0.2.2 (2026-11-30)
+
+- Compare open-stack bit preservation against compiled published 0.2.0 in the
+  same environment, rather than a cross-platform hash fixture. Preserve exact
+  equality and all captured quantities; no numerical tolerance is introduced.
+- Validate all-target source suites on stable and the declared Rust 1.85 minimum.
+
+## 0.2.1 (unpublished tag)
+
+The v0.2.1 publication gate stopped on a cross-environment golden hash difference
+on Ubuntu. Its tag is retained unchanged; this version was not published.
+
 
 - Include retained regression test data in the crate archive, so extracted archive tests run independently of the source checkout.
 
