@@ -19,6 +19,9 @@ fn open_stack_results_are_unchanged_bit_for_bit() {
     let reference = published::lines();
     assert_eq!(actual.len(), reference.len(), "quantity count differs");
     for (index, (actual, reference)) in actual.iter().zip(&reference).enumerate() {
-        assert_eq!(actual, reference, "same-environment reference line {index} differs");
+        assert_eq!(
+            actual, reference,
+            "same-environment reference line {index} differs"
+        );
     }
 }
