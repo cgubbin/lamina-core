@@ -1,411 +1,48 @@
 # lamina-core
 
-`lamina-core` is a transfer- and scattering-matrix library for planar
-electromagnetic systems.
+Planar electromagnetic response for computational photonics.
 
-It evaluates plane-wave response, electromagnetic fields, derivatives, and
-outgoing modal solutions for stacks of homogeneous planar layers. The
-library is designed as the numerical core of the Lamina ecosystem: material
-models, coordinate systems, plotting, and mode-finding algorithms can be
-built around the canonical calculations provided here.
+[User guide](https://cgubbin.github.io/lamina-mode/packages/core/) · [Examples](https://cgubbin.github.io/lamina-mode/showcase/) · [Rust API](https://docs.rs/lamina-core/0.2.2/lamina_core/)
 
-The crate provides two complementary evaluation paths:
+Calculate thin-film reflection, transmission and absorption using specialised transfer and scattering formulations, with physical derivatives and coupled tensor support.
 
-- [`RealAxisEvaluator`] evaluates driven plane-wave problems in caller-facing
-  physical coordinates and exposes derivatives with respect to physical
-  parameters;
-- [`ComplexPlaneEvaluator`] evaluates determinants and outgoing modes directly
-  in canonical complex coordinates, with caller-controlled holomorphic
-  derivative algebra and explicit exterior-wavevector branches.
-
-Four numerical backends are provided. Transfer2 and Scatter2 evaluate scalar TE/TM channels on isotropic or supported separable tensors. Transfer4 and Scatter4 additionally evaluate coupled full-tensor layers:
-
-- [`Scatter2`] uses scattering-matrix composition and is the recommended
-  default;
-- [`Transfer2`] uses transfer matrices and is useful for comparison,
-  diagnostics, and problems where the transfer formulation is well
-  conditioned;
-- [`Scatter4`] composes coupled tangential states through scattering elimination;
-- [`Transfer4`] provides the corresponding transfer formulation for well-conditioned structures.
-
-See the [conformance ledger](docs/conformance.md) for independent references,
-backend eligibility, conventions and fixture error budgets. Full tensors do not
-imply that every exterior chart, spectral point or numerical regime is supported.
-
-### Plane-wave response
-
-A real-axis evaluation describes a driven scattering problem. The evaluator
-converts caller-facing coordinates into the canonical representation,
-evaluates the stack, and projects the result into physical observables.
-
-For a plane wave incident on a planar stack, the basic response contains the
-complex reflection and transmission amplitudes together with reflectance,
-transmittance, and absorptance:
-
-```
-amplitudes:  r, t
-powers:      R, T, A
-```
-
-The real-axis API is intended to be the normal entry point for spectroscopy,
-angular scans, parameter sweeps, sensitivity calculations, and field
-reconstruction.
+Add `lamina-core = "=0.2.2"`, `ndarray = "0.17.2"` and `num-complex = "0.4.6"` to your Cargo dependencies. Rust 1.85 or newer is required.
 
 ```rust
-use lamina_core::{IncidentSide, Polarisation, RealAxisEvaluator, Scatter2};
+use lamina_core::{
+    CoordinateInput, Coordinates, InPlaneCoordinate, IncidentSide, MaterialStack,
+    Polarisation, RealAxisEvaluator, Scatter2, SpectralCoordinate, Stack,
+    material::Constant,
+    units::{InverseLengthUnit, Length, LengthUnit},
+};
+use ndarray::arr0;
+use num_complex::Complex64;
 
-let evaluator = RealAxisEvaluator::new(Scatter2::new());
-
-let response = evaluator.evaluate(
-    coordinates,
-    &stack,
-    Polarisation::TransverseElectric,
-)?;
-
-let amplitudes = response.amplitudes(IncidentSide::Left)?;
-let power = response.power(IncidentSide::Left)?;
-
-println!("r = {:?}", amplitudes.reflection());
-println!("t = {:?}", amplitudes.transmission());
-println!("R = {:?}", power.reflectance());
-println!("T = {:?}", power.transmittance());
-println!("A = {:?}", power.absorptance());
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let air = Constant::new(1.0, 1.0);
+    let film = Constant::new(2.25, 1.0); // relative epsilon = 2.25; index = 1.5
+    let stack: MaterialStack<Complex64> = Stack::from_materials(air, air)
+        .material_layer(film, Length::nanometres(500.0f64))
+        .finalise();
+    let system = Coordinates::new(
+        SpectralCoordinate::VacuumWavelength(LengthUnit::Nanometre),
+        InPlaneCoordinate::ParallelAngularWavenumber(InverseLengthUnit::PerCentimetre),
+    );
+    let input = CoordinateInput::intrinsic(system, arr0(1550.0), arr0(0.0))?;
+    let response = RealAxisEvaluator::new(Scatter2::new())
+        .evaluate(input, &stack, Polarisation::TransverseElectric)?;
+    let power = response.power(IncidentSide::Left)?;
+    let (r, t, a) = (power.reflectance()[()], power.transmittance()[()],
+                     power.absorptance()[()]);
+    assert!((r + t + a - 1.0).abs() < 1e-12);
+    assert!(a.abs() < 1e-12);
+    println!("R = {r:.8}, T = {t:.8}, A = {a:.8}");
+    Ok(())
+}
 ```
 
-The exact construction of `coordinates` and `stack` depends on the
-caller-facing coordinate and material types. See the examples shipped with
-the crate for complete executable problems.
-
-### Derivatives
-
-Derivatives are propagated through the electromagnetic calculation using
-forward-mode jet algebra rather than finite differences.
-
-Real-axis evaluators attach derivative coordinates to physical
-[`Parameter`] values. A parameter may, for example, represent the spectral
-coordinate, the in-plane coordinate, or the thickness of a particular
-finite layer.
-
-First- and second-order directional derivatives are available, as are
-bivariate derivatives when mixed derivatives are required. The resulting
-public differential responses separate the physical value from its
-derivatives.
-
-Conceptually,
-
-```
-evaluate
-    -> value
-
-evaluate_first(parameter)
-    -> value
-     + ∂/∂parameter
-
-evaluate_second(parameter)
-    -> value
-     + ∂/∂parameter
-     + ∂²/∂parameter²
-
-evaluate_bivariate_second(parameter0, parameter1)
-    -> value
-     + gradient
-     + symmetric 2×2 Hessian
-```
-
-Layer thicknesses and coordinate transformations are differentiated as part
-of the compiled problem, so returned derivatives correspond to the
-caller-facing parameters rather than merely to the backend's internal
-canonical variables.
-
-### Retained solutions and fields
-
-Ordinary evaluation retains only the state required to construct the final
-plane-wave response. When internal fields or layer observables are required,
-use the retained evaluation path.
-
-A retained solution preserves the intermediate layer data required to
-reconstruct directional waves and electromagnetic fields throughout the
-stack.
-
-Field sampling is specified independently of the backend calculation. A
-[`FieldSampling`] request can select positions within finite layers, after
-which the retained solution can reconstruct quantities such as:
-
-- electric and magnetic fields;
-- electric displacement and magnetic induction;
-- field intensities and Poynting vectors;
-- energy and dissipation densities;
-- interface and layer power;
-- integrated layer energy and dissipation;
-- layer participation and confinement;
-- Hermitian and bilinear overlaps.
-
-This separation allows the electromagnetic solve to be performed once and
-subsequently sampled or integrated in several different ways.
-
-For a sampled calculation, call [`RealAxisState::project_point`] to select
-one excitation, then [`RealAxisState::excitation`] to select its incident
-side. [`RealAxisExcitation::evaluate_fields`] returns a [`SpatialResponse`]
-containing the fields and their resolved sampling positions. Excitation
-fields are normalized to unit incident flux.
-
-Run `cargo run --example retained_fields` for a complete wavelength sweep
-followed by point projection and spatial field reconstruction. Sampling
-types such as [`LayerSampling`] and [`ExteriorSampling`] specify positions
-in physical length units; coincident samples on opposite sides of an
-interface preserve their distinct region identities.
-
-### Complex-plane evaluation
-
-Outgoing modes require a different contract from driven real-axis
-scattering.
-
-[`ComplexPlaneEvaluator`] therefore operates directly on the canonical
-problem. The caller supplies:
-
-- [`CanonicalCoordinates`] containing complex spectral and in-plane
-  coordinates;
-- the compiled canonical stack;
-- [`ExteriorWavevectors`] specifying the selected exterior branches;
-- the polarization.
-
-For example, the determinant interface has the form
-
-```rust
-use lamina_core::{ComplexPlaneEvaluator, Polarisation, Scatter2};
-
-let evaluator =
-    ComplexPlaneEvaluator::compile(&stack, Scatter2::new())?;
-
-let determinant = evaluator.determinant(
-    &coordinates,
-    &exterior_wavevectors,
-    Polarisation::TransverseElectric,
-)?;
-
-println!("D = {:?}", determinant);
-```
-
-This lower-level interface is deliberate. In the complex plane there is no
-globally correct automatic choice of longitudinal-wavevector branch.
-Mode-finding and continuation algorithms can therefore track branches
-explicitly instead of having branch selection hidden inside a convenience
-coordinate conversion.
-
-### Outgoing modes
-
-A zero of the complex-plane determinant corresponds to a non-trivial
-solution of the homogeneous outgoing boundary problem.
-
-Retaining a complex-plane evaluation provides the backend state required to
-reconstruct that solution. The modal reconstruction:
-
-1. constructs a nonzero null vector of the outgoing boundary system;
-2. reconstructs exterior and finite-layer directional waves;
-3. propagates the modal state throughout the stack;
-4. applies bilinear quasinormal-mode normalization.
-
-The resulting mode can then be sampled using the same field machinery used
-by retained driven solutions.
-
-Complex modal normalization is **bilinear**, not Hermitian. In particular,
-field products have the form
-
-```
-E · E
-```
-
-rather than
-
-```
-E* · E.
-```
-
-For dispersive materials, the normalization includes the corresponding
-spectral constitutive derivatives.
-
-### Closing a stack
-
-Each side of a `Stack` carries a `Termination`. By default it is open:
-the exterior medium is semi-infinite and the characteristic imposes the
-outgoing radiation condition there. A side may instead be closed by a
-perfect electric or perfect magnetic `Wall` at an absolute position in
-the stack frame, where `z = 0` is the first interface and `z = L`, the
-left-to-right sum of the layer thicknesses, the last. A left wall lies at
-or below `z = 0`, a right wall at or above `z = L`; the exterior medium
-fills the gap.
-
-A PEC wall makes the tangential electric field vanish and a PMC wall the
-tangential magnetic field: `E_y = 0` (TE) or `E_x = 0` (TM) at a PEC wall,
-`H_x = 0` (TE) or `H_y = 0` (TM) at a PMC wall. With the transfer matrix `M`
-between the two boundary planes and `ξ = −iY`, the characteristic is
-`D = ℓ_L · M · r_R`, where an open side contributes `[ξ_L, −1]` or
-`[1, −ξ_R]ᵀ` as before, a Dirichlet wall `[−ik₀, 0]` or `[0, ik₀]ᵀ` and a
-Neumann wall `[0, −1]` or `[1, 0]ᵀ`, carried through the gap. A wall side
-needs no exterior wavevector, so `ExteriorWavevectors` holds one for open
-sides only, and a stack closed on both sides has a characteristic that is
-single-valued, entire and even in `k∥`: its spectrum is discrete.
-
-Modal fields are reconstructed up to the walls, as standing waves in the
-gaps; samples beyond a wall are refused. A plane wave may be incident only
-from an open side: a stack closed on the other side transmits nothing.
-Derivatives with respect to `k₀`, `k∥`, layer thicknesses and materials keep
-the walls fixed in the stack frame, so thickening a layer narrows the right
-gap; with the right wall on the last interface only the derivative that
-thins the layer exists, and the other is reported as unavailable.
-
-### Perfectly matched layers
-
-A side may also be closed by a `Pml`: a layer of the exterior material
-starting at an absolute position, extending outward by a thickness `d` and
-backed by a PEC or PMC wall. With `ζ ∈ [0, d]` the outward distance into
-the layer, the frequency-independent stretch is
-
-```text
-s(ζ) = 1 + c (ζ/d)^m,    ζ̃(ζ) = ζ + c d/(m+1) (ζ/d)^(m+1)
-```
-
-with real order `m ≥ 0` and complex strength `c`, `Re c ≥ 0`, `Im c > 0`
-(both required, see `StretchProfile`). For the characteristic the PML is a
-homogeneous layer of the exterior material with complex thickness
-`τ = d (1 + c/(m+1))`; fields inside it are the exterior solution continued
-to `ζ̃`. Its matrix grows like `exp(|Im κτ|)`, so each PML side is normalised
-by the `k∥`-independent factor `exp(iκ_ref τ)`, `κ_ref = k₀ √(εμ)` the PML
-material's wavevector at `k∥ = 0`. The normalised characteristic has the
-same zeros, stays entire and even in `k∥`, and needs no wavevector for the
-PML side. Where its scale at an evaluation point would overflow or
-underflow, evaluation fails with `TerminationError::PmlScaleOutOfRange`.
-
-
-### Canonical coordinates
-
-Backend calculations use canonical angular-wavenumber coordinates:
-
-```
-k₀       vacuum angular wavenumber
-k∥       in-plane angular wavenumber
-κ        longitudinal angular wavenumber
-```
-
-Real-axis callers do not normally need to work with this representation
-directly. Caller-facing coordinates are resolved and transformed before
-reaching the backend.
-
-Complex-plane calculations expose the canonical representation intentionally:
-it provides the stable coordinate contract needed by root finders,
-continuation algorithms, conformal mappings, and other modal solvers.
-
-### Materials
-
-Material models are evaluated through constitutive traits rather than being
-hard-coded into the numerical backends. The same stack representation can
-therefore be sampled on either the real spectral axis or in the complex
-plane when its material models support the corresponding domain.
-
-Isotropic layer calculations propagate the constitutive parameters
-
-```
-ε(k₀), μ(k₀)
-```
-
-together with any derivatives required by the selected jet algebra.
-
-This makes dispersive material response part of the differentiated
-electromagnetic problem rather than a separate post-processing correction.
-
-### Scattering and transfer backends
-
-[`Scatter2`] and [`Transfer2`] solve the same eligible scalar-channel
-problem and expose the same backend-independent response and reconstruction
-interfaces.
-
-[`Scatter2`] composes interfaces and propagation regions using scattering
-matrices. It avoids the exponentially growing intermediate states that make
-ordinary transfer matrices unreliable for strongly evanescent, absorbing,
-or optically thick structures, and should normally be preferred.
-
-[`Transfer2`] propagates a two-component field/slope state directly through
-the stack. It is compact and useful as an independent formulation, but its
-matrices can become poorly conditioned or overflow for difficult stacks.
-[`TransferStabilityCheck`] controls explicit non-finite checks performed by
-the transfer backend.
-
-### Array-valued evaluation
-
-The numerical core is generic over [`ndarray`] dimensions. Coordinates and
-the associated jet algebra may therefore represent a scalar point or sampled
-arrays without changing the underlying electromagnetic formulation.
-
-This is useful for spectral and angular sweeps: material evaluation,
-propagation, differentiation, and observable projection operate directly on
-the sampled arrays.
-
-### Architecture
-
-The main calculation pipeline is:
-
-```
-caller-facing problem
-       │
-       ▼
-coordinate resolution and validation
-       │
-       ▼
-canonical coordinates + canonical stack
-       │
-       ▼
-constitutive evaluation
-       │
-       ▼
-jet-valued isotropic layer quantities
-       │
-       ▼
-Scatter2 / Transfer2
-       │
-       ├──────────────► plane-wave response
-       │
-       ▼
-retained workspace
-       │
-       ├──────────────► fields and layer observables
-       │
-       └──────────────► outgoing modal reconstruction
-```
-
-Values and derivatives remain together in the internal algebra throughout
-the physical calculation. They are separated into public differential
-responses only after the requested observable has been evaluated. This
-delayed crystallisation keeps differentiation independent of the particular
-observable being computed.
-
-### Scope
-
-`lamina-core` evaluates stacks of homogeneous planar layers by transfer and
-scattering matrices, on the real axis and in the complex plane. It provides
-plane-wave responses, fields, characteristic determinants and outgoing-mode
-reconstruction, the constitutive traits that material models implement, and
-canonical coordinates, with derivatives of each with respect to spectral,
-in-plane, thickness and material parameters. The numerical backends
-include specialised 2×2 scalar and 4×4 coupled transfer and scattering formulations. Full-tensor support and validated numerical envelopes are distinguished in the conformance ledger.
+Run with `cargo run`. For this 500 nm, index-1.5 film at 1550 nm, R is approximately 0.00177376 and T is 0.99822624. The material constructor takes relative permittivity and permeability.
 
 ## License
 
-Licensed under either of
-
-- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or
-  <https://www.apache.org/licenses/LICENSE-2.0>)
-- MIT license ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
-
-at your option.
-
-### Contribution
-
-Unless you explicitly state otherwise, any contribution intentionally submitted
-for inclusion in the work by you, as defined in the Apache-2.0 license, shall be
-dual licensed as above, without any additional terms or conditions.
-
-## Numerical support
-
-The [numerical support guide](docs/numerical-support.md) records backend eligibility, typed failures and measured value/derivative limits, with reproducible reference calculations.
-
-Coupled simple-pole Green residues have a separate [source-jump contract](docs/coupled-pole-residue.md), including eligibility and numerical limits.
+MIT OR Apache-2.0; see the repository license files.
