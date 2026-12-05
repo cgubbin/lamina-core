@@ -587,15 +587,27 @@ fn eigenvalues<C: ComplexScalar>(generator: &DMatrix<C>) -> Option<DVector<C>> {
         .eigenvalues()
 }
 
-/// `Re(x† Γ x)` of an eigenvector `x` of the real root `root`, by one step
-/// of inverse iteration; `Γ` pairs the components `(2k, 2k + 1)`.
+/// `Re(x† Γ x)` near the real root `root`, by two inverse iterations.
+/// Coordinate seeds avoid a fixed seed being orthogonal to the eigenspace;
+/// `Γ` pairs the components `(2k, 2k + 1)`.
 fn flux<C: ComplexScalar>(generator: &DMatrix<C>, root: C, scale: f64) -> Option<f64> {
     let n = generator.nrows();
     let shift = root + nalgebra::convert::<f64, C>(1.0e-7 * scale);
     let shifted = generator - DMatrix::identity(n, n) * shift;
-    let start = DVector::from_element(n, C::one());
-    let mut vector = shifted.clone().lu().solve(&start)?;
-    vector = shifted.lu().solve(&vector)?;
+    let factor = shifted.lu();
+    let first = factor.solve(&DMatrix::identity(n, n))?;
+    let iterated = factor.solve(&first)?;
+    let column = (0..n).max_by(|&a, &b| {
+        try_f64(iterated.column(a).norm_squared())
+            .total_cmp(&try_f64(iterated.column(b).norm_squared()))
+    })?;
+    let mut vector = iterated.column(column).into_owned();
+    let magnitude = vector.norm();
+    let real_magnitude = try_f64(magnitude.clone());
+    if !real_magnitude.is_finite() || real_magnitude == 0.0 {
+        return None;
+    }
+    vector.unscale_mut(magnitude);
     let flux = (0..n / 2).fold(C::zero(), |sum, pair| {
         sum + vector[2 * pair].conjugate() * vector[2 * pair + 1]
     });
@@ -665,6 +677,52 @@ mod tests {
             ConstitutiveTensor::Isotropic(jet(epsilon)),
             ConstitutiveTensor::Isotropic(jet(C::new(1.0, 0.0))),
         ]
+    }
+
+    #[test]
+    fn real_root_classification_survives_an_orthogonal_trial_vector() {
+        for n in [2, 4] {
+            for scale in [1e-6, 1.0, 4e4] {
+                let generator = DMatrix::from_fn(n, n, |row, column| {
+                    C::new(
+                        if row / 2 == column / 2 && row != column {
+                            scale
+                        } else {
+                            0.0
+                        },
+                        0.0,
+                    )
+                });
+                let forward = classify(&generator, Direction::Forward).unwrap();
+                let backward = classify(&generator, Direction::Backward).unwrap();
+                assert!(forward[..n / 2].iter().all(|root| root.re > 0.0));
+                assert!(forward[n / 2..].iter().all(|root| root.re < 0.0));
+                assert!(backward[..n / 2].iter().all(|root| root.re < 0.0));
+                assert!(flux(&generator, C::new(scale, 0.0), scale).unwrap() > 0.0);
+                assert!(flux(&generator, C::new(-scale, 0.0), scale).unwrap() < 0.0);
+            }
+        }
+        // Negative control: the old all-ones seed remains wholly in the
+        // forward subspace despite shifting near the backward root.
+        let generator = DMatrix::from_fn(4, 4, |row, column| {
+            C::new(
+                if row / 2 == column / 2 && row != column {
+                    1.0
+                } else {
+                    0.0
+                },
+                0.0,
+            )
+        });
+        let shifted = &generator - DMatrix::identity(4, 4) * C::new(-1.0 + 1e-7, 0.0);
+        let factor = shifted.lu();
+        let first = factor
+            .solve(&DVector::from_element(4, C::new(1.0, 0.0)))
+            .unwrap();
+        let old = factor.solve(&first).unwrap();
+        let old_flux = (old[0].conj() * old[1] + old[2].conj() * old[3]).re;
+        assert!(old_flux > 0.0);
+        assert!(flux(&generator, C::new(-1.0, 0.0), 1.0).unwrap() < 0.0);
     }
 
     #[test]
