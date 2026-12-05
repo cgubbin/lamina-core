@@ -9,4 +9,8 @@
 ## 2. Consumer and review
 
 - [x] 2.1 Re-run four-backend Green reductions and anisotropic independent references using the isolated patched core; preserve patched and registry dependency tuples and results.
-- [ ] 2.2 Open the requested core PR with the focused source/tests/OpenSpec change and review evidence; verify its exact head/base and preserve recoverable commits/patches without merging or publishing.
+- [x] 2.2 Open the requested core PR with the focused source/tests/OpenSpec change and review evidence; verify its exact head/base and preserve recoverable commits/patches without merging or publishing.
+
+## Review gate
+
+- Core PR: https://github.com/cgubbin/lamina-core/pull/39. Review/merge and any publication remain separate; no automatic merge or version bump.
