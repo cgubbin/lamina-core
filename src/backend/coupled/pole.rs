@@ -41,6 +41,7 @@ pub struct CoupledPoleResidue {
     pub left_source: [C; 4],
     /// w N_s v. residue = -right_field * left_source / denominator.
     pub denominator: C,
+    /// Singular-value ratio; actual left/right null residuals are also checked.
     pub relative_boundary_defect: f64,
     pub second_singular_ratio: f64,
     /// |w N_s v| / ||N_s||_F in unit left/right coefficient gauges.
@@ -213,7 +214,7 @@ fn factors(system: &Matrix<J>) -> Result<Factors, CoupledPoleError> {
     if rate.iter().any(|z| !z.re.is_finite() || !z.im.is_finite()) {
         return Err(CoupledPoleError::NonFinite);
     }
-    let svd = nalgebra::SVD::try_new(values, true, true, f64::EPSILON, 10000)
+    let svd = nalgebra::SVD::try_new(values.clone(), false, true, f64::EPSILON, 10000)
         .ok_or(CoupledPoleError::NoNullVector)?;
     let mut indices = [0, 1, 2, 3];
     indices.sort_by(|&a, &b| svd.singular_values[a].total_cmp(&svd.singular_values[b]));
@@ -234,11 +235,20 @@ fn factors(system: &Matrix<J>) -> Result<Factors, CoupledPoleError> {
         .ok_or(CoupledPoleError::NoNullVector)?
         .row(indices[0])
         .adjoint();
-    let w = svd
-        .u
+    // Near an exact zero, a U column of N can be contaminated even when
+    // sigma_min is tiny. Obtain the left null direction independently as a
+    // right singular vector of N-adjoint, then check the actual residuals.
+    let left = nalgebra::SVD::try_new(values.adjoint(), false, true, f64::EPSILON, 10000)
+        .ok_or(CoupledPoleError::NoNullVector)?;
+    let left_index = (0..4)
+        .min_by(|&a, &b| left.singular_values[a].total_cmp(&left.singular_values[b]))
+        .ok_or(CoupledPoleError::NoNullVector)?;
+    let w = left
+        .v_t
         .ok_or(CoupledPoleError::NoNullVector)?
-        .column(indices[0])
-        .adjoint();
+        .row(left_index)
+        .into_owned();
+    check_null_directions(&values, scale, &v, &w)?;
     let denominator = (&w * &rate * &v)[(0, 0)];
     let relative = denominator.norm() / rate.norm();
     if !relative.is_finite() || relative <= 1e-10 {
@@ -254,6 +264,20 @@ fn factors(system: &Matrix<J>) -> Result<Factors, CoupledPoleError> {
     })
 }
 
+fn check_null_directions(
+    values: &DMatrix<C>,
+    scale: f64,
+    v: &nalgebra::DVector<C>,
+    w: &nalgebra::RowDVector<C>,
+) -> Result<(), CoupledPoleError> {
+    let right = (values * v).norm() / (scale * v.norm());
+    let left = (w * values).norm() / (scale * w.norm());
+    if !right.is_finite() || !left.is_finite() || right > 1e-8 || left > 1e-8 {
+        return Err(CoupledPoleError::NoNullVector);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,6 +289,32 @@ mod tests {
                 arr0(C::from(if r == c { rates[r] } else { 0. })),
             )
         })
+    }
+    #[test]
+    fn small_singular_value_does_not_qualify_an_inaccurate_null_direction() {
+        let n = sample_matrices(&diagonal([0., 1., 1., 1.], [1., 0., 0., 0.])).remove(0);
+        let v = nalgebra::DVector::from_column_slice(&[
+            C::from(1.),
+            C::from(0.),
+            C::from(0.),
+            C::from(0.),
+        ]);
+        let w = v.adjoint();
+        assert!(check_null_directions(&n, 1., &v, &w).is_ok());
+        let bad = nalgebra::RowDVector::from_row_slice(&[
+            C::from(0.8),
+            C::from(0.6),
+            C::from(0.),
+            C::from(0.),
+        ]);
+        assert!(matches!(
+            check_null_directions(&n, 1., &v, &bad),
+            Err(CoupledPoleError::NoNullVector)
+        ));
+        assert!(matches!(
+            check_null_directions(&n, 1., &bad.adjoint(), &w),
+            Err(CoupledPoleError::NoNullVector)
+        ));
     }
     #[test]
     fn simple_pole_factors_distinguish_geometric_nullity_and_spectral_order() {

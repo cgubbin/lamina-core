@@ -24,7 +24,7 @@ has no SI electric-current map, longitudinal contact term or derivative result.
 - Homogeneous analytic directional projectors, both observers and backends.
 - Cartesian Maxwell equations independently assembled from rotated permittivity
   and permeability tensors; scaled Taylor exponential and pivoted LU reference,
-  distinct from core's generator construction and jet Padé propagation.
+  distinct from core's generator construction and fixed-degree jet Taylor implementation.
 - Separable TE zero components use an absolute `1e-12` control. Source-side
   shrinking traces recover the prescribed jump.
 - Rotated full tensor, magnetic anisotropy, asymmetric dispersive exteriors,

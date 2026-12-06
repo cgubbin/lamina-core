@@ -589,3 +589,119 @@ fn coupled_pole_residue_cost_sample() {
         start.elapsed().as_nanos() / repeats
     );
 }
+
+#[test]
+fn coupled_pole_actual_left_null_residual_survives_ulp_width_perturbations() {
+    use crate::{CoupledPoleOrder, CoupledPolePoint, PoleVariable, material::Constant};
+    for optical in [false, true] {
+        let (k0, beta, width_m, zs, observers) = if optical {
+            (
+                24000_f64,
+                3908154.005915595_f64 * 0.01,
+                6e-7_f64,
+                3.9e-7_f64,
+                [1.7e-7, 4.7e-7],
+            )
+        } else {
+            (
+                2.4_f64,
+                390.8154005915595_f64 * 0.01,
+                0.006_f64,
+                0.0039_f64,
+                [0.0017, 0.0047],
+            )
+        };
+        for bits in [
+            width_m.to_bits() - 1,
+            width_m.to_bits(),
+            width_m.to_bits() + 1,
+        ] {
+            let width = f64::from_bits(bits);
+            let stack = Stack::from_analytical_materials(Constant::vacuum(), Constant::vacuum())
+                .analytical_layer(Constant::dielectric(4.), Length::centimetres(width * 100.))
+                .finalise();
+            let k = jet(C::from(k0));
+            let b = <HoloJ1 as SeedJet>::variable(arr0(C::from(beta)), 0).unwrap();
+            let anchor = C::new(0., (beta * beta - k0 * k0).sqrt());
+            let q = k
+                .square()
+                .subtract(&b.square())
+                .scale(C::from(1.) / (anchor * anchor))
+                .sqrt()
+                .scale(anchor);
+            let branch = ExteriorBranch::Pair([q.clone(), q]);
+            let exterior = ExteriorWavevectors::from_branches(Some(branch.clone()), Some(branch));
+            let point = |z| CoupledPolePoint {
+                layer: FiniteLayerIndex::new(0),
+                depth_cm: z * 100.,
+            };
+            let source = point(zs);
+            macro_rules! check {
+                ($backend:expr)=>{{
+                    let evaluator=ComplexPlaneEvaluator::<HoloJ1,_,_>::compile(&stack,$backend).unwrap();
+                    let state=evaluator.retain(crate::CanonicalCoordinates::new(k.clone(),b.clone()),exterior.clone(),Channel::Coupled).unwrap();
+                    for zo in observers {
+                        let r=state.coupled_pole_residue(PoleVariable::BetaAtFixedK0,CoupledPoleOrder::Count(1),source,point(zo)).unwrap();
+                        let n=sample_matrices(&super::pole::matching(state.workspace(),source).unwrap()).remove(0);
+                        let w=DMatrix::from_row_slice(1,4,&r.left_source);
+                        let measured=(&w*&n).norm()/(w.norm()*n.norm());
+                        let q=(4.*k0*k0-beta*beta).sqrt();let alpha=(beta*beta-k0*k0).sqrt();
+                        let u=(q*source.depth_cm).cos()+alpha/q*(q*source.depth_cm).sin();
+                        let du=-q*(q*source.depth_cm).sin()+alpha*(q*source.depth_cm).cos();
+                        let h=C::new(0.,-du/k0);
+                        let analytic=(r.left_source[2]*u+r.left_source[3]*h).norm()/(w.norm()*(u*u+h.norm_sqr()).sqrt());
+                        eprintln!("optical={optical}, width_m={width:?}, observer_m={zo}, reported={:e}, measured_left={measured:e}, independent_left={analytic:e}",r.relative_boundary_defect);
+                        assert!(measured < 1e-10,"reported singular value is not an actual left-null residual: {measured:e}");
+                        assert!(analytic < 1e-10,"independent Maxwell outgoing-null residual: {analytic:e}");
+                        // Independent scalar Helmholtz/Wronskian electric dyad,
+                        // with beta-SI residue conversion (Z0 cancels for TE yy).
+                        let physical_yy=C::i()/k0*r.residue[2][3];
+                        let expected_yy=if zo==observers[0] {0.18565857778270825} else {0.1766784698509101};
+                        assert!((physical_yy-C::from(expected_yy)).norm()<1e-8);
+
+                        if optical && bits==width_m.to_bits()+1 {
+                            let target=DMatrix::from_fn(4,4,|row,col|r.residue[row][col]);
+                            for radius in [20.,10.] {for count in [16,32] {
+                                let mut integral=DMatrix::<C>::zeros(4,4);
+                                for index in 0..count {
+                                    let phase=(C::i()*std::f64::consts::TAU*f64::from(index)/f64::from(count)).exp();
+                                    let beta_jet=<HoloJ1 as SeedJet>::variable(arr0(C::from(beta)+radius*phase),0).unwrap();
+                                    let q=k.square().subtract(&beta_jet.square()).scale(C::from(1.)/(anchor*anchor)).sqrt().scale(anchor);
+                                    let pair=ExteriorBranch::Pair([q.clone(),q]);
+                                    let ext=ExteriorWavevectors::from_branches(Some(pair.clone()),Some(pair));
+                                    let sampled=evaluator.retain(CanonicalCoordinates::new(k.clone(),beta_jet),ext,Channel::Coupled).unwrap();
+                                    for col in 0..4 {
+                                        let mut jump=[C::from(0.);4];jump[col]=C::from(1.);
+                                        let value=sampled.coupled_source_jump_response(source,point(zo),jump).unwrap();
+                                        for row in 0..4 {integral[(row,col)]+=radius*phase*value.tangential_state[row]/f64::from(count);}
+                                    }
+                                }
+                                let error=(&integral-&target).norm()/target.norm().max(1e-12);
+                                eprintln!("all16 contour radius_cm={radius}, nodes={count}, error={error:e}");
+                                assert!(error<1e-6);
+                            }}
+                            let jump=[C::new(0.3,0.7),C::new(-0.2,0.4),C::new(0.9,-0.3),C::new(-0.1,-0.5)];
+                            let expected=&target*DMatrix::from_column_slice(4,1,&jump);
+                            let mut best=f64::INFINITY;
+                            for distance in [1.,0.1,0.01,0.001] {
+                                let offset=C::new(0.6,0.8)*distance;
+                                let beta_jet=<HoloJ1 as SeedJet>::variable(arr0(C::from(beta)+offset),0).unwrap();
+                                let q=k.square().subtract(&beta_jet.square()).scale(C::from(1.)/(anchor*anchor)).sqrt().scale(anchor);
+                                let pair=ExteriorBranch::Pair([q.clone(),q]);
+                                let sampled=evaluator.retain(CanonicalCoordinates::new(k.clone(),beta_jet),ExteriorWavevectors::from_branches(Some(pair.clone()),Some(pair)),Channel::Coupled).unwrap();
+                                let value=sampled.coupled_source_jump_response(source,point(zo),jump).unwrap();
+                                let actual=DMatrix::from_column_slice(4,1,&value.tangential_state)*offset;
+                                best=best.min((&actual-&expected).norm()/expected.norm().max(1e-12));
+                            }
+                            eprintln!("ULP-case best near-pole error={best:e}");
+                            assert!(best<1e-6);
+                        }
+
+                    }
+                }};
+            }
+            check!(Transfer4::new());
+            check!(Scatter4::new());
+        }
+    }
+}

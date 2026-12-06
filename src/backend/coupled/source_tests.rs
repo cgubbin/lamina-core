@@ -150,7 +150,7 @@ fn generator(e: &Matrix3<C>, m: &Matrix3<C>, k: C, b: C) -> Matrix4<C> {
         ][row]
     })
 }
-// Independently scaled Taylor exponential; core uses its jet Pade formulation.
+// Independently scaled Taylor exponential; core uses a separately implemented fixed-degree jet Taylor kernel.
 fn propagate(a: &Matrix4<C>, distance: f64) -> Matrix4<C> {
     let z = a * C::new(0., distance);
     let norm = z
