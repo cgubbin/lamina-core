@@ -4,6 +4,11 @@ The Lamina crates use independent package versions. Compatibility is validated
 for an explicit source/artifact tuple; it does not require equal version numbers.
 Each entry names any shared convention it changes.
 
+## 0.2.4 (2026-12-06)
+
+- Add checked retained analytic tangential source-jump responses for Transfer4 and Scatter4, with explicit units, conditioning and typed numerical failures.
+- Preserve existing pole/residue normalisation and driven paths; include independently validated source and residue examples.
+
 ## 0.2.3 (2026-12-06)
 
 - Fix real-root direction classification when a fixed inverse-iteration seed is
