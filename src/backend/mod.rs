@@ -44,7 +44,8 @@ mod workspace;
 pub use channel::{Channel, ChannelError};
 pub use coupled::{
     CoupledContext, CoupledEntries, CoupledPoleError, CoupledPoleOrder, CoupledPolePoint,
-    CoupledPoleResidue, CoupledSolution, CoupledWorkspace, FieldWeights, ProjectorFailure,
+    CoupledPoleResidue, CoupledSolution, CoupledSourceJumpError, CoupledSourceJumpResponse,
+    CoupledWorkspace, FieldWeights, ProjectorFailure,
 };
 pub(crate) use exterior::ExteriorContext;
 #[cfg(test)]

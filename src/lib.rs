@@ -324,7 +324,7 @@
 //! [`Transfer2`] propagates a two-component field/slope state directly through
 //! the stack. It is compact and useful as an independent formulation, but its
 //! matrices can become poorly conditioned or overflow for difficult stacks.
-//! [`TransferStabilityCheck`] controls explicit non-finite checks performed by
+//! `TransferStabilityCheck` controls explicit non-finite checks performed by
 //! the transfer backend.
 //!
 //! ## Array-valued evaluation
@@ -488,3 +488,6 @@ pub use evaluate::{
 
 /// Coupled unit tangential-jump Green residues and eligibility evidence.
 pub use backend::{CoupledPoleError, CoupledPoleOrder, CoupledPolePoint, CoupledPoleResidue};
+
+/// Analytic off-pole response to a prescribed coupled tangential jump.
+pub use backend::{CoupledSourceJumpError, CoupledSourceJumpResponse};

@@ -37,6 +37,8 @@ pub(crate) mod integral;
 pub(crate) mod matrix;
 pub(crate) mod modal;
 pub(crate) mod pole;
+mod source;
+pub use source::{CoupledSourceJumpError, CoupledSourceJumpResponse};
 pub(crate) mod solution;
 pub(crate) mod split;
 
@@ -966,3 +968,6 @@ where
 
 #[cfg(test)]
 mod pole_tests;
+
+#[cfg(test)]
+mod source_tests;

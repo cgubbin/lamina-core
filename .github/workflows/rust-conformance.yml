@@ -39,3 +39,7 @@ jobs:
         working-directory: lamina-core
         shell: bash
         run: cargo test --locked --profile release-test --all-targets --all-features 2>&1 | tee "$RUNNER_TEMP/lamina-core-source-tests.log"
+      - name: Scientific and regression packaged tests
+        working-directory: lamina-core
+        shell: bash
+        run: bash .scripts/check-package.sh 2>&1 | tee "$RUNNER_TEMP/lamina-core-package-tests.log"

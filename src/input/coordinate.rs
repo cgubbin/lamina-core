@@ -4,7 +4,7 @@ use lamina_units::{AngleUnit, InverseLengthUnit, SpectralCoordinate};
 ///
 /// Values are converted internally to the conserved parallel angular
 /// wavenumber. When derivatives are requested with respect to
-/// [`Parameter::InPlane`], they are derivatives with respect to this
+/// [`Parameter::InPlane`](crate::Parameter::InPlane), they are derivatives with respect to this
 /// caller-facing coordinate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InPlaneCoordinate {

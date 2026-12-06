@@ -199,3 +199,53 @@ impl<M>
             .source_jump_residue(variable, order, source, observer)
     }
 }
+
+impl<M>
+    ComplexPlaneState<
+        '_,
+        crate::ModeJet1<num_complex::Complex64, ndarray::Ix0>,
+        M,
+        crate::backend::CoupledWorkspace<crate::ModeJet1<num_complex::Complex64, ndarray::Ix0>>,
+    >
+{
+    /// Apply a prescribed tangential source jump on the retained analytic sheet.
+    ///
+    /// Uses the same outgoing bases as `coupled_pole_residue`, without requiring
+    /// a pole count or a spectral derivative seed. Returns values only. Both
+    /// points must be strictly inside finite layers and distinct. Interfaces,
+    /// coincident traces and electric-current/contact conventions are outside
+    /// this four-state operation; see `CoupledSourceJumpResponse` for units.
+    ///
+    /// Relative matching margin must exceed 64*f64::EPSILON. Unusable analytic
+    /// bases, nonfinite retained jets and unresolved solves fail explicitly; no
+    /// adaptive basis, artificial loss or pole classification is introduced.
+    /// Analytic propagation can fail earlier than the driven scattering path in
+    /// thick evanescent structures. Caller branch/material assumptions persist.
+    pub fn coupled_source_jump_response(
+        &self,
+        source: crate::CoupledPolePoint,
+        observer: crate::CoupledPolePoint,
+        jump: [num_complex::Complex64; 4],
+    ) -> Result<crate::CoupledSourceJumpResponse, crate::CoupledSourceJumpError> {
+        let k0 = self.coordinates().vacuum_angular_wavenumber().value()[()];
+        let beta = self.coordinates().parallel_angular_wavenumber().value()[()];
+        if [k0, beta]
+            .iter()
+            .any(|v| !v.re.is_finite() || !v.im.is_finite())
+        {
+            return Err(crate::CoupledSourceJumpError::NonFiniteInput);
+        }
+        let (tangential_state, relative_matching_margin) = self
+            .workspace()
+            .source_jump_response(source, observer, jump)?;
+        Ok(crate::CoupledSourceJumpResponse {
+            source,
+            observer,
+            k0_per_cm: k0,
+            beta_per_cm: beta,
+            jump,
+            tangential_state,
+            relative_matching_margin,
+        })
+    }
+}

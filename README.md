@@ -43,6 +43,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Run with `cargo run`. For this 500 nm, index-1.5 film at 1550 nm, R is approximately 0.00177376 and T is 0.99822624. The material constructor takes relative permittivity and permeability.
 
+## Analytic tangential source response
+
+The retained complex-plane state for Transfer4 and Scatter4 provides
+`coupled_source_jump_response(source, observer, jump)`. It returns the field
+`t = (Ex, Z0 Hy, Ey, -Z0 Hx)` for the prescribed jump
+`t(z_source+) - t(z_source-) = jump`, on the caller's retained analytic sheet.
+Source and observation points must be distinct and strictly inside finite layers.
+Depths use centimetres; canonical angular wave numbers use inverse centimetres.
+All jump and response components share the caller's field units.
+
+Run `cargo run --example coupled_source_jump` for a complete example. This
+value-only operation uses the same outgoing analytic bases as the coupled pole
+residue, without requiring a modal count or derivative seed. The owned result
+includes the source, observer, spectral coordinates and source matching margin
+`σ_min / σ_max`. An unresolved margin (at most `64 * f64::EPSILON`) or unusable
+analytic basis returns a typed numerical error.
+
+This operation supplies a tangential state response. Physical electric-current
+coupling, longitudinal contact terms and SI Green-tensor prefactors belong to
+the physical Green formulation. It adds no coincident or interface trace,
+spectral derivatives, adaptive basis selection or automatic branch changes.
+Analytic propagation can lose directional rank in thick evanescent structures
+before the driven Scatter4 path fails. A numerical refusal does not identify a
+physical pole or establish its multiplicity.
+
 ## License
 
 MIT OR Apache-2.0; see the repository license files.
