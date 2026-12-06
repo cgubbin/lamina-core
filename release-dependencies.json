@@ -8,6 +8,7 @@
     }
   },
   "scientific_evidence": [
-    "Reviewed source integration, 29 November 2026; numerical test/reference inputs are retained in this source tree."
+    "Reviewed source integration, 29 November 2026; numerical test/reference inputs are retained in this source tree.",
+    "Core source-response PR41 accepted, merged ac59b43; final main dcee9e8 Rust1.85/stable source/archive conformance47693614860 and release tooling47693614933 passed. Independent value/contour/near-pole qualification in openspec/changes/expose-analytic-coupled-source-response/validation.md."
   ]
 }
