@@ -4,6 +4,15 @@ The Lamina crates use independent package versions. Compatibility is validated
 for an explicit source/artifact tuple; it does not require equal version numbers.
 Each entry names any shared convention it changes.
 
+## 0.2.3 (2026-12-06)
+
+- Fix real-root direction classification when a fixed inverse-iteration seed is
+  orthogonal to the required eigenspace. Reuse the factorisation across a complete
+  coordinate seed set; retain the existing flux and spectral-group conventions.
+- Restore Scatter4 evaluation for matched vacuum layers at normal incidence,
+  with public propagation checks and an old-seed negative-control regression.
+- No public API or numerical convention changes. Includes accepted PR #39.
+
 ## 0.2.2 (2026-11-30)
 
 - Compare open-stack bit preservation against compiled published 0.2.0 in the
