@@ -95,6 +95,17 @@ new SVD/solve work runs only when this additive operation is requested.
 
 The existing Rust1.85/stable conformance workflow now additionally runs the
 existing archive checker, from an extraction outside the sibling source tree.
-Final remote compiler/source/archive qualification is pending.
+Remote compiler/source/archive qualification **passed** on Rust1.85 and stable
+in run47671150713, numeric commit9264126. Release-tooling run47671150707 also
+passed. Registry-only archive tests passed locally with1633 tests and2 existing
+ignores, using a fresh extraction/target without sibling patches. The preserved
+unpublished validation archive has SHA256
+`8b2ccd4011361d1f79ea03e0a2ee4a0ffd39add4737f1809f1a81160337dd305`.
+It is a qualification artifact, not the registry's already-published0.2.3.
+
+Focused review: https://github.com/cgubbin/lamina-core/pull/41 .
+All five implementation tasks are complete; acceptance remains pending.
+The final follow-up only records qualification and task status; numerical
+implementation and its passed qualification commit are9264126.
 No publication or Green dependency change is authorised at this package's
 review gate.
