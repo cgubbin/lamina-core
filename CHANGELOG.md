@@ -4,7 +4,7 @@ The Lamina crates use independent package versions. Compatibility is validated
 for an explicit source/artifact tuple; it does not require equal version numbers.
 Each entry names any shared convention it changes.
 
-## Unreleased
+## 0.2.5 (2026-12-06)
 
 - Correct coupled source-jump pole residues when a near-zero singular value has an inaccurate left singular direction. Obtain and check actual left/right null directions while preserving the residue convention and public API.
 

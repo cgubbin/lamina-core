@@ -9,6 +9,7 @@
   },
   "scientific_evidence": [
     "Reviewed source integration, 29 November 2026; numerical test/reference inputs are retained in this source tree.",
-    "Core source-response PR41 accepted, merged ac59b43; final main dcee9e8 Rust1.85/stable source/archive conformance47693614860 and release tooling47693614933 passed. Independent value/contour/near-pole qualification in openspec/changes/expose-analytic-coupled-source-response/validation.md."
+    "Core source-response PR41 accepted, merged ac59b43; final main dcee9e8 Rust1.85/stable source/archive conformance47693614860 and release tooling47693614933 passed. Independent value/contour/near-pole qualification in openspec/changes/expose-analytic-coupled-source-response/validation.md.",
+    "Coupled left-null correction PR43 accepted and merged 47b574b4fe350d461b43324be104148a3a739e62. Source/archive 1635 tests (2 unchanged ignored), Rust1.85/stable CI47702998051 and tooling47702998004 passed; independent source-jump contours and optical one-ULP regression retained in tests."
   ]
 }

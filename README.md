@@ -2,11 +2,11 @@
 
 Planar electromagnetic response for computational photonics.
 
-[User guide](https://cgubbin.github.io/lamina-mode/packages/core/) · [Examples](https://cgubbin.github.io/lamina-mode/showcase/) · [Rust API](https://docs.rs/lamina-core/0.2.4/lamina_core/)
+[User guide](https://cgubbin.github.io/lamina-mode/packages/core/) · [Examples](https://cgubbin.github.io/lamina-mode/showcase/) · [Rust API](https://docs.rs/lamina-core/0.2.5/lamina_core/)
 
 Calculate thin-film reflection, transmission and absorption using specialised transfer and scattering formulations, with physical derivatives and coupled tensor support.
 
-Add `lamina-core = "=0.2.4"`, `ndarray = "0.17.2"` and `num-complex = "0.4.6"` to your Cargo dependencies. Rust 1.85 or newer is required.
+Add `lamina-core = "=0.2.5"`, `ndarray = "0.17.2"` and `num-complex = "0.4.6"` to your Cargo dependencies. Rust 1.85 or newer is required.
 
 ```rust
 use lamina_core::{
