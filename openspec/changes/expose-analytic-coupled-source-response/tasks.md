@@ -1,6 +1,6 @@
 # Tasks
 
-Approved by the user; implemented in an isolated core branch, qualification in progress. This is the demonstrated upstream dependency of C05, not a reopening of accepted normalisation.
+Approved by the user; implemented in an isolated core branch, qualification passed; numerical PR #41 merged as ac59b43, unpublished. This is the demonstrated upstream dependency of C05, not a reopening of accepted normalisation.
 
 ## 1. Checked value wrapper
 
@@ -14,7 +14,7 @@ Approved by the user; implemented in an isolated core branch, qualification in p
 
 ## 3. Integration
 
-- [ ] 3.1 Run retained core tests, compiler/package gates, strict relevant lint/docs and source compatibility checks; submit a focused reviewable PR and stop for acceptance before publication or Green dependency changes.
+- [x] 3.1 Run retained core tests, compiler/package gates, strict relevant lint/docs and source compatibility checks; submit a focused reviewable PR and stop for acceptance before publication or Green dependency changes.
 
 ## Workflow follow-up
 
