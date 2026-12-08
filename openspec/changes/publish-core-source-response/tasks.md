@@ -8,4 +8,4 @@
 
 ## Workflow follow-up
 
-- Consume published0.2.4 in the existing C05 candidate; do not publish Green or replace the company integration baseline under this change.
+- Consume published0.2.4 in the existing C05 candidate; do not publish Green or replace the standalone integration baseline under this change.
