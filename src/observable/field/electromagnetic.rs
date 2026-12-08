@@ -105,6 +105,15 @@ pub struct ElectromagneticFields<V> {
 }
 
 impl<V> ElectromagneticFields<V> {
+    /// Own a pair of electric and magnetic vectors in the caller's convention.
+    ///
+    /// Both vectors must use compatible sampling shapes and electromagnetic
+    /// units. This container does not normalise fields or validate Maxwell's
+    /// equations; numerical evaluators retain responsibility for those checks.
+    pub fn from_parts(electric: V, magnetic: V) -> Self {
+        Self { electric, magnetic }
+    }
+
     pub(crate) fn new(electric: V, magnetic: V) -> Self {
         Self { electric, magnetic }
     }
