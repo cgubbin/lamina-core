@@ -68,6 +68,17 @@ Analytic propagation can lose directional rank in thick evanescent structures
 before the driven Scatter4 path fails. A numerical refusal does not identify a
 physical pole or establish its multiplicity.
 
+## Directional numerical support
+
+The coupled scattering backend selects directional invariant subspaces using
+propagation roots and flux. If the initial Schur iteration does not converge,
+it retries an algebraically equivalent scalar-translated generator and undoes
+the translation in its roots. This does not add material absorption or move
+the physical spectral coordinate. Recovered roots must satisfy the original
+matrix residual and the existing factorisation and projector diagnostics.
+Unresolved numerical conditioning still returns an error; a directional
+selection failure alone does not establish physical defectivity.
+
 ## License
 
 MIT OR Apache-2.0; see the repository license files.

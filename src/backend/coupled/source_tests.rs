@@ -509,3 +509,79 @@ fn source_jump_contours_and_near_pole_limits_recover_existing_residue() {
         started.elapsed().as_secs_f64()
     );
 }
+
+/// Fixed consumer poles: recovery must not move or re-refine the coordinates.
+#[test]
+fn rotated_dielectric_fixed_poles_reconstruct_with_both_backends() {
+    for (theta, neff) in [
+        (30_f64, 1.539037019415374),
+        (60., 1.9861225073687936),
+        (60., 1.4769564848042822),
+    ] {
+        let (s, c) = theta.to_radians().sin_cos();
+        let rotation = Matrix3::new(c, -s, 0., s, c, 0., 0., 0., 1.);
+        let f = Fixture {
+            epsilon: [2.138_f64.powi(2), 2.211_f64.powi(2), 2.211_f64.powi(2)],
+            mu: [1.; 3],
+            rotation,
+            left: [1.444_f64.powi(2), 0.],
+            right: [1.444_f64.powi(2), 0.],
+        };
+        let film = principal_region(
+            std::array::from_fn(|i| LinearDispersion::new(f.epsilon[i], 0., 1., 0.)),
+            Rotation::from_matrix(std::array::from_fn(|r| {
+                std::array::from_fn(|c| rotation[(r, c)])
+            }))
+            .unwrap(),
+        );
+        let clad = AnalyticalMaterialHandle::new(LinearDispersion::new(f.left[0], 0., 1., 0.));
+        let stack: AnalyticalTensorStack<C> = Stack::builder(clad.clone().into(), clad.into())
+            .layer(film, Length::micrometres(0.6))
+            .finalise();
+        let k = jet(C::from(40536.679401158624));
+        let b = k.scale(C::from(neff));
+        macro_rules! fields {
+            ($backend:expr) => {{
+                let evaluator =
+                    ComplexPlaneEvaluator::<J, _, _>::compile(&stack, $backend).unwrap();
+                let state = evaluator
+                    .retain(
+                        CanonicalCoordinates::new(k.clone(), b.clone()),
+                        f.exterior(&k, &b),
+                        Channel::Coupled,
+                    )
+                    .unwrap();
+                let mode = state.workspace().mode().unwrap();
+                assert!(
+                    mode.residual() < 1e-10,
+                    "{theta} {neff}: {}",
+                    mode.residual()
+                );
+                let solution = state.workspace().mode_solution(&mode);
+                let mut values = Vec::new();
+                for depth in [0., 1e-5, 3e-5, 5e-5, 6e-5] {
+                    let fields = solution
+                        .fields(
+                            crate::StackRegion::Layer(FiniteLayerIndex::new(0)),
+                            &jet(C::from(depth)),
+                        )
+                        .unwrap();
+                    values.extend(fields.into_iter().flatten().map(|j| j.value()[()]));
+                }
+                values
+            }};
+        }
+        let transfer = fields!(Transfer4::new());
+        let scatter = fields!(Scatter4::new());
+        let gauge = transfer
+            .iter()
+            .zip(&scatter)
+            .map(|(t, s)| t.conj() * s)
+            .sum::<C>()
+            / transfer.iter().map(|t| t.norm_sqr()).sum::<f64>();
+        let scale = scatter.iter().map(|s| s.norm()).fold(0_f64, f64::max);
+        for (t, s) in transfer.iter().zip(&scatter) {
+            assert!((*s - gauge * t).norm() / scale < 1e-7, "{theta} {neff}");
+        }
+    }
+}
