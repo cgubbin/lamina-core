@@ -34,7 +34,7 @@
 //! derivatives is independently exercised on analytic similarity references;
 //! the value residuals alone do not bound derivative forward error.
 //!
-use nalgebra::{ComplexField, DMatrix, DVector};
+use nalgebra::{ComplexField, DMatrix, DVector, RealField};
 
 use crate::{ComplexScalar, algebra::EntryAlgebra};
 
@@ -583,8 +583,59 @@ fn permutations(n: usize) -> Vec<Vec<usize>> {
 }
 
 fn eigenvalues<C: ComplexScalar>(generator: &DMatrix<C>) -> Option<DVector<C>> {
-    nalgebra::Schur::try_new(generator.clone(), nalgebra::convert(f64::EPSILON), 10_000)?
-        .eigenvalues()
+    // The ordinary iteration is unchanged when it converges promptly. Avoid
+    // spending the full budget repeatedly on stalled spectral search probes.
+    if let Some(schur) =
+        nalgebra::Schur::try_new(generator.clone(), nalgebra::convert(f64::EPSILON), 64)
+    {
+        return schur.eigenvalues();
+    }
+    translated_eigenvalues(generator).or_else(|| {
+        // Retain the original long solve when the bounded retry is unusable.
+        nalgebra::Schur::try_new(generator.clone(), nalgebra::convert(f64::EPSILON), 10_000)?
+            .eigenvalues()
+    })
+}
+
+/// Retry QR after a scalar translation. `spec(K + s I) - s = spec(K)`:
+/// this changes the numerical iteration, not the physical Maxwell operator.
+/// In particular it adds neither material loss nor a displacement of beta.
+fn translated_eigenvalues<C: ComplexScalar>(generator: &DMatrix<C>) -> Option<DVector<C>> {
+    let scale = generator
+        .iter()
+        .map(|v| v.modulus())
+        .reduce(|a, b| a.max(b))?;
+    if !try_f64(scale.clone()).is_finite() || try_f64(scale.clone()) <= 0.0 {
+        return None;
+    }
+    let scale = C::from_real(scale);
+    let shift = C::i() * scale;
+    let translated = generator + DMatrix::identity(generator.nrows(), generator.ncols()) * shift;
+    if translated.iter().any(|v| !try_f64(v.modulus()).is_finite()) {
+        return None;
+    }
+    let roots = nalgebra::Schur::try_new(translated, nalgebra::convert(f64::EPSILON), 10_000)?
+        .eigenvalues()?
+        .map(|root| root - shift);
+    // Check the ORIGINAL generator. This backward residual is only a seed
+    // check; factor, flux, rank and projector diagnostics still follow.
+    let normalized = generator / scale;
+    for root in roots.iter() {
+        let lambda = *root / scale;
+        let magnitude = try_f64(lambda.modulus());
+        if !magnitude.is_finite() || magnitude > generator.nrows() as f64 * (1.0 + 1.0e-10) {
+            return None;
+        }
+        let residual = try_f64(
+            (&normalized - DMatrix::identity(generator.nrows(), generator.ncols()) * lambda)
+                .determinant()
+                .modulus(),
+        ) / (1.0 + magnitude).powi(generator.nrows() as i32);
+        if !residual.is_finite() || residual > 1.0e-10 {
+            return None;
+        }
+    }
+    Some(roots)
 }
 
 /// `Re(x† Γ x)` near the real root `root`, by two inverse iterations.
@@ -1001,3 +1052,7 @@ mod audit_factor_failures {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "schur_tests.rs"]
+mod schur_tests;
