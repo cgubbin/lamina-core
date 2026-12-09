@@ -4,7 +4,7 @@ The Lamina crates use independent package versions. Compatibility is validated
 for an explicit source/artifact tuple; it does not require equal version numbers.
 Each entry names any shared convention it changes.
 
-## Unreleased
+## 0.2.7 (2026-12-09)
 
 - Recover coupled directional roots after numerical Schur stagnation using an equivalent scalar translation, checked against the original Maxwell generator. Try the translation after a bounded initial iteration and retain the long original solve if needed. This fixes supported rotated-dielectric modal field recovery without changing physical coordinates, materials, field conventions or projector tolerances.
 

@@ -82,3 +82,7 @@ selection failure alone does not establish physical defectivity.
 ## License
 
 MIT OR Apache-2.0; see the repository license files.
+
+## Floating-point environment
+
+Ordinary Rust callers must use Rust's default IEEE floating-point environment: round-to-nearest, masked exceptions and gradual underflow. In particular, do not execute ordinary Rust numerical code with denormals-are-zero enabled. A foreign interface must establish the default environment before entering Rust, then restore its caller's controls after returning. Controls belong to each executing thread; configuring one thread does not configure an unrelated worker pool. Python consumers should use the protected public package interfaces.
