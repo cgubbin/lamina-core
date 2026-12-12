@@ -190,17 +190,26 @@ impl<A> Transfer2Entries<A> {
         A::Scalar: ComplexField + One,
         A::Dimension: Dimension,
     {
+        Self::from_state_coefficients(quantities.kappa_squared(), quantities.factor(), thickness)
+    }
+
+    /// Shared entire-function state kernel, including caller-directed propagation.
+    pub(crate) fn from_state_coefficients(q: &A, factor: &A, thickness: &A) -> Self
+    where
+        A: ScalarAlgebra,
+        A::Scalar: ComplexField + One,
+        A::Dimension: Dimension,
+    {
         // Entire functions of q avoid the removable interior cutoff and the
         // singular derivatives of sqrt(q). Do not use the cached kappa jet.
-        let q = quantities.kappa_squared();
         let phase_squared = q.multiply(&thickness.square());
         let cos = phase_squared.cos_sqrt();
         let integrated_sinc = thickness.multiply(&phase_squared.sinc_sqrt());
 
         Self::new(
             cos.clone(),
-            integrated_sinc.multiply(quantities.factor()).negate(),
-            integrated_sinc.multiply(&q.divide(quantities.factor())),
+            integrated_sinc.multiply(factor).negate(),
+            integrated_sinc.multiply(&q.divide(factor)),
             cos,
         )
     }
