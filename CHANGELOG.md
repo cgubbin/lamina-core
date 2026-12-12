@@ -4,6 +4,12 @@ The Lamina crates use independent package versions. Compatibility is validated
 for an explicit source/artifact tuple; it does not require equal version numbers.
 Each entry names any shared convention it changes.
 
+## 0.2.8 (2026-12-12)
+
+- Add backend-independent scalar Maxwell state-ratio propagation with jet derivatives and explicit conditioning diagnostics. Evanescent propagation retains exponentially small corrections; oscillatory propagation reuses the existing entire-function Transfer2 kernel.
+- Return typed failures for singular ratio charts, invalid inputs, nonfinite results and attenuation outside the supported normal floating-point range.
+- Preserve existing backend APIs, electromagnetic conventions and the Rust 1.85 minimum.
+
 ## 0.2.7 (2026-12-09)
 
 - Recover coupled directional roots after numerical Schur stagnation using an equivalent scalar translation, checked against the original Maxwell generator. Try the translation after a bounded initial iteration and retain the long original solve if needed. This fixes supported rotated-dielectric modal field recovery without changing physical coordinates, materials, field conventions or projector tolerances.
