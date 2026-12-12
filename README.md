@@ -86,3 +86,25 @@ MIT OR Apache-2.0; see the repository license files.
 ## Floating-point environment
 
 Ordinary Rust callers must use Rust's default IEEE floating-point environment: round-to-nearest, masked exceptions and gradual underflow. In particular, do not execute ordinary Rust numerical code with denormals-are-zero enabled. A foreign interface must establish the default environment before entering Rust, then restore its caller's controls after returning. Controls belong to each executing thread; configuring one thread does not configure an unrelated worker pool. Python consumers should use the protected public package interfaces.
+
+## Scalar state-ratio propagation
+
+`propagate_scalar_ratio` transports the local scalar Maxwell state ratio
+`y = u' / (f u)` through a homogeneous region, with `f = mu` for TE electric
+fields or `f = epsilon` for TM magnetic fields. Supply the squared longitudinal
+angular wavenumber in cm^-2, signed distance in cm and dimensionless material
+factor. Interface continuity is expressed in `y`; electric and magnetic state
+choices must use their corresponding factor.
+
+The operation accepts scalar values or supported jets. Oscillatory propagation
+uses the same entire-function state kernel as Transfer2. In an evanescent region
+it retains the exponentially small correction separately from the limiting
+ratio, preserving small complex components that a rounded hyperbolic tangent
+can erase. The returned denominator diagnostic is a conditioning indicator,
+not an error bound or a modal normalisation.
+
+Field nodes are poles of this ratio chart. A singular/unresolved denominator,
+nonfinite result or attenuation below the normal floating-point range returns a
+`ScalarRatioError`; no alternate matching plane or branch is selected silently.
+This is a local continuous operation, not a modal discovery algorithm. Ordinary
+Rust callers must follow the floating-point environment contract above.
