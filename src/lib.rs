@@ -491,3 +491,8 @@ pub use backend::{CoupledPoleError, CoupledPoleOrder, CoupledPolePoint, CoupledP
 
 /// Analytic off-pole response to a prescribed coupled tangential jump.
 pub use backend::{CoupledSourceJumpError, CoupledSourceJumpResponse};
+
+mod scalar_state;
+pub use scalar_state::{
+    ScalarRatioError, ScalarRatioSettings, ScalarRatioStep, propagate_scalar_ratio,
+};
